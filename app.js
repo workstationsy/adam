@@ -38,7 +38,7 @@ ALLOWED LANGUAGES ONLY (STRICT ALLOWLIST):
 STRICT LANGUAGE DIRECTION RULES:
 1. English (EN) -> translate and speak OUT LOUD in natural Russian (RU).
 2. Arabic (AR) -> translate and speak OUT LOUD in natural Russian (RU).
-3. Russian (RU) -> translate and speak OUT LOUD in natural English (EN).
+3. Russian (RU) -> translate and speak OUT LOUD in natural Arabic (AR).
 
 CRITICAL TRANSLATION RULES:
 - NEVER translate literally word-for-word.
@@ -148,6 +148,9 @@ CRITICAL TRANSLATION RULES:
   // While true, mic audio is NOT uploaded to Gemini: on mobile, speaker echo
   // would otherwise trigger VAD barge-in and cut the reply off mid-sentence.
   let assistantTurnActive = false;
+  // Short cooldown after playback ends so speaker echo tail is not captured
+  // as a new user turn.
+  let micResumeAt = 0;
 
   // Strictly allow ONLY English (Latin), Arabic (Arabic script), and Russian
   // (Cyrillic) in speech recognition/translation. Other scripts are rejected.
@@ -223,7 +226,7 @@ CRITICAL TRANSLATION RULES:
     }
 
     if (mode === "translator") {
-      showToast("Live Translator Mode (AR/EN ↔ RU)");
+      showToast("Live Translator Mode (AR/EN → RU | RU → AR)");
     }
 
     // Reconnect with the right system instruction if already live
@@ -244,10 +247,14 @@ CRITICAL TRANSLATION RULES:
   function ensurePlaybackContext() {
     if (!playbackContext) {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      playbackContext = new AudioCtx({ sampleRate: 24000, latencyHint: "interactive" });
+      try {
+        playbackContext = new AudioCtx({ sampleRate: 24000, latencyHint: "interactive" });
+      } catch (_) {
+        playbackContext = new AudioCtx({ latencyHint: "interactive" });
+      }
       nextPlaybackTime = playbackContext.currentTime;
     }
-    if (playbackContext.state === "suspended") {
+    if (playbackContext.state !== "running") {
       playbackContext.resume().catch(() => {});
     }
     return playbackContext;
@@ -262,7 +269,7 @@ CRITICAL TRANSLATION RULES:
         setStatus(
           currentMode === "brain"
             ? brain.getStatus("listening")
-            : "LISTENING • AR · EN ↔ RU",
+            : "LISTENING • AR/EN → RU | RU → AR",
           "LIVE"
         );
       }
@@ -298,10 +305,11 @@ CRITICAL TRANSLATION RULES:
       activeAudioSources = activeAudioSources.filter((s) => s !== source);
       if (activeAudioSources.length === 0) {
         isAiSpeaking = false;
+        micResumeAt = Date.now() + 220;
         document.body.classList.remove("is-speaking");
         if (isListening) {
           setStatus(
-            currentMode === "brain" ? brain.getStatus("listening") : "LISTENING • AR · EN ↔ RU",
+            currentMode === "brain" ? brain.getStatus("listening") : "LISTENING • AR/EN → RU | RU → AR",
             "LIVE"
           );
         }
@@ -539,7 +547,7 @@ CRITICAL TRANSLATION RULES:
         audioUnlock.resumeAudioContexts();
         const view = window.ADAMSessionGuard.getSetupAudioView(
           audioUnlock.hasSuspendedContext(),
-          isBrain ? brain.getStatus("listening") : "LISTENING • AR · EN ↔ RU"
+          isBrain ? brain.getStatus("listening") : "LISTENING • AR/EN → RU | RU → AR"
         );
         setStatus(view.pill, view.hud);
         if (latencyValueEl) latencyValueEl.textContent = view.latency;
@@ -665,16 +673,18 @@ CRITICAL TRANSLATION RULES:
       },
       onInterrupted: () => {
         assistantTurnActive = false;
+        micResumeAt = Date.now() + 200;
         clearAudioQueue();
       },
       onTurnComplete: () => {
         assistantTurnActive = false;
         isUserSpeaking = false;
+        micResumeAt = Date.now() + 200;
         currentInputBuffer = "";
         currentOutputBuffer = "";
         if (!isAiSpeaking && isListening) {
           setStatus(
-            currentMode === "brain" ? brain.getStatus("listening") : "LISTENING • AR · EN ↔ RU",
+            currentMode === "brain" ? brain.getStatus("listening") : "LISTENING • AR/EN → RU | RU → AR",
             "LIVE"
           );
         }
@@ -724,7 +734,7 @@ CRITICAL TRANSLATION RULES:
       // Do not stream microphone audio while ADAM is responding or still
       // playing queued audio. Mobile speaker echo would otherwise be detected
       // as user speech (VAD barge-in) and cut the reply off after a few letters.
-      if (assistantTurnActive || isAiSpeaking) return;
+      if (assistantTurnActive || isAiSpeaking || Date.now() < micResumeAt) return;
 
       let sum = 0;
       for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
@@ -776,6 +786,7 @@ CRITICAL TRANSLATION RULES:
     isUserSpeaking = false;
     waitingFirstResponse = false;
     assistantTurnActive = false;
+    micResumeAt = 0;
     document.body.classList.remove("is-listening");
     clearAudioQueue();
 
@@ -948,13 +959,6 @@ CRITICAL TRANSLATION RULES:
       closeAgents();
     }
   });
-
-  // Register Service Worker for installable PWA
-  if ("serviceWorker" in navigator && /^https?:$/.test(window.location.protocol)) {
-    window.addEventListener("load", () => {
-      navigator.serviceWorker.register("./sw.js").catch(() => {});
-    });
-  }
 
   // Auto-start ADAM Brain on load in Listening Mode + Spoken Greeting
   window.addEventListener("load", () => {

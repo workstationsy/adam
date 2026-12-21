@@ -14,13 +14,15 @@
     let lastUnlockAt = 0;
 
     function hasSuspendedContext() {
-      return (getContexts() || []).some((ctx) => ctx && ctx.state === "suspended");
+      return (getContexts() || []).some(
+        (ctx) => ctx && ctx.state !== "running" && ctx.state !== "closed"
+      );
     }
 
     function resumeAudioContexts() {
       let resumed = false;
       (getContexts() || []).forEach((ctx) => {
-        if (ctx && ctx.state === "suspended") {
+        if (ctx && ctx.state !== "running" && ctx.state !== "closed") {
           resumed = true;
           ctx
             .resume()

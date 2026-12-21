@@ -4,8 +4,9 @@ Zero-build static Progressive Web App (PWA) for desktop and mobile.
 
 ## Current Active Languages
 - **Allowed speech in all modes:** Arabic (`AR`), English (`EN`), Russian (`RU`) only.
-- **Live Translator:** `AR / EN → RU` and `RU → EN` (idiomatic, never literal).
+- **Live Translator:** `AR / EN → RU` and `RU → AR` (idiomatic, never literal).
 - Other languages (German, Korean, etc.) are explicitly rejected.
+- **Fresh Boot:** each open clears caches, app state, and old service workers (API key is preserved).
 
 ## Files
 - `index.html` — Responsive Hub-and-Spoke (Desktop) & Translator (Mobile) UI
@@ -19,7 +20,7 @@ Zero-build static Progressive Web App (PWA) for desktop and mobile.
 1. Open `index.html` in Chrome or Edge.
 2. Click the **Settings (⚙️)** icon.
 3. Paste your free API key from [Google AI Studio](https://aistudio.google.com/apikey) (stored locally in `localStorage` only).
-4. Click the **Mic** button and speak in English or Russian.
+4. Click the **Mic** button and speak in Arabic, English, or Russian. Arabic/English translates to Russian, and Russian translates to Arabic.
 
 ## Deploy Over HTTPS for Mobile Phone
 Mobile browsers require **HTTPS** for live microphone access and PWA installation.

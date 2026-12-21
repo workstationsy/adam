@@ -92,14 +92,15 @@
             inputAudioTranscription: {},
             outputAudioTranscription: {},
             realtimeInputConfig: {
-              // High-sensitivity VAD + immediate barge-in for near-instant replies.
+              // High-sensitivity VAD for responsive turn-taking, but NEVER let
+              // ambient noise or speaker echo interrupt an in-progress reply.
               automaticActivityDetection: {
                 silenceDurationMs: this.silenceDurationMs,
                 prefixPaddingMs: 120,
                 startOfSpeechSensitivity: "START_SENSITIVITY_HIGH",
                 endOfSpeechSensitivity: "END_SENSITIVITY_HIGH",
               },
-              activityHandling: "START_OF_ACTIVITY_INTERRUPTS",
+              activityHandling: "NO_INTERRUPTION",
             },
           },
         };

@@ -4,6 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#060b14" />
+  <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate" />
+  <meta http-equiv="Pragma" content="no-cache" />
+  <meta http-equiv="Expires" content="0" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="ADAM" />
@@ -11,13 +14,14 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./assets/icon.svg" />
   <link rel="apple-touch-icon" href="./assets/icon.svg" />
-  <link rel="stylesheet" href="./styles.css" />
-  <script src="./gemini-live.js" defer></script>
-  <script src="./usage-tracker.js" defer></script>
-  <script src="./brain.js" defer></script>
-  <script src="./audio-unlock.js" defer></script>
-  <script src="./session-guard.js" defer></script>
-  <script src="./app.js" defer></script>
+  <script src="./fresh-boot.js?v=13"></script>
+  <link rel="stylesheet" href="./styles.css?v=13" />
+  <script src="./gemini-live.js?v=13" defer></script>
+  <script src="./usage-tracker.js?v=13" defer></script>
+  <script src="./brain.js?v=13" defer></script>
+  <script src="./audio-unlock.js?v=13" defer></script>
+  <script src="./session-guard.js?v=13" defer></script>
+  <script src="./app.js?v=13" defer></script>
 </head>
 <body class="mode-brain">
   <!-- Ambient Background Layers -->
@@ -82,7 +86,7 @@
         <!-- Future expansion: add more language pairs here (e.g., AR, DE -> RU) -->
         <div class="direction-bar">
           <span class="dir-chip active">AR / EN → RU</span>
-          <span class="dir-chip">RU → EN</span>
+          <span class="dir-chip">RU → AR</span>
         </div>
 
         <div class="phrase-block">
@@ -125,7 +129,7 @@
           <span class="agent-row-dot live"></span>
           <span class="agent-row-info">
             <strong>Live Translator</strong>
-            <small>READY • AR / EN → RU | RU → EN</small>
+            <small>READY • AR / EN → RU | RU → AR</small>
           </span>
         </button>
         <button class="agent-row" data-agent="research" type="button">
