@@ -1088,7 +1088,12 @@ CRITICAL TRANSLATION RULES:
         setStatus("CONNECTING...", "CONNECTING");
       }
       // Keep the few milliseconds captured during click detection.
-      if (chunks.length >= 2) sendChunksWhenReady(chunks, false);
+      if (chunks.length >= 2) {
+        sendChunksWhenReady(
+          chunks.map((c) => c.b64),
+          false
+        );
+      }
       return;
     }
 

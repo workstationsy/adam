@@ -259,6 +259,9 @@
     }
 
     sendAudioChunk(base64Pcm16) {
+      if (typeof base64Pcm16 !== "string" || !base64Pcm16) {
+        return false;
+      }
       if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.isReady) {
         return false;
       }
