@@ -249,6 +249,22 @@ CRITICAL TRANSLATION RULES:
     return playbackContext;
   }
 
+  // Resumes suspended mic/playback AudioContexts on the first user gesture
+  // (logic lives in audio-unlock.js to keep app.js focused on orchestration).
+  const audioUnlock = window.ADAMAudioUnlock.create({
+    getContexts: () => [audioContext, playbackContext],
+    onResumed: () => {
+      if (isListening && liveClient && liveClient.isReady && !isAiSpeaking) {
+        setStatus(
+          currentMode === "brain"
+            ? brain.getStatus("listening")
+            : "LISTENING • EN ↔ RU",
+          "LIVE"
+        );
+      }
+    },
+  });
+
   function enqueuePcmAudio(base64Pcm) {
     if (!window.adamAudioUtils || !window.adamAudioUtils.base64Pcm16ToFloat32) return;
     const ctx = ensurePlaybackContext();
@@ -350,7 +366,15 @@ CRITICAL TRANSLATION RULES:
   }
 
   function saveSettings() {
-    if (apiKeyInput) localStorage.setItem(STORAGE_KEY_API, apiKeyInput.value.trim());
+    const keyCheck = window.ADAMSessionGuard.validateApiKey(
+      apiKeyInput ? apiKeyInput.value : ""
+    );
+    if (!keyCheck.ok) {
+      showToast("Enter your Google AI Studio API key first.");
+      if (apiKeyInput) apiKeyInput.focus();
+      return;
+    }
+    localStorage.setItem(STORAGE_KEY_API, keyCheck.key);
     if (modelInput) {
       localStorage.setItem(STORAGE_KEY_MODEL, modelInput.value.trim() || DEFAULT_MODEL);
     }
@@ -467,6 +491,7 @@ CRITICAL TRANSLATION RULES:
 
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     audioContext = new AudioCtx({ latencyHint: "interactive" });
+    audioUnlock.resumeAudioContexts();
     const sourceNode = audioContext.createMediaStreamSource(micStream);
 
     analyserNode = audioContext.createAnalyser();
@@ -480,6 +505,18 @@ CRITICAL TRANSLATION RULES:
       ? brain.getSystemInstruction()
       : TRANSLATOR_SYSTEM_INSTRUCTION;
     const tools = isBrain ? brain.getTools() : TRANSLATOR_TOOLS;
+    let sessionError = null;
+
+    if (!window.ADAMSessionGuard.isLiveClientAvailable()) {
+      console.error("[ADAM] GeminiLiveClient failed to load. Check gemini-live.js for syntax errors.");
+      setStatus("LIVE MODULE FAILED TO LOAD", "ERROR");
+      if (brainAiText) {
+        brainAiText.textContent = "Live audio module failed to load. Hard-refresh the page (Ctrl+F5).";
+        brainAiText.setAttribute("dir", "ltr");
+      }
+      stopSession(true);
+      return;
+    }
 
     setStatus("CONNECTING TO ADAM...", "CONNECTING");
     if (isBrain && brainAiText) {
@@ -495,11 +532,14 @@ CRITICAL TRANSLATION RULES:
       tools,
       thinkingBudget: currentMode === "translator" ? 0 : null,
       onSetupComplete: () => {
-        setStatus(
-          isBrain ? brain.getStatus("listening") : "LISTENING • EN ↔ RU",
-          "LIVE"
+        audioUnlock.resumeAudioContexts();
+        const view = window.ADAMSessionGuard.getSetupAudioView(
+          audioUnlock.hasSuspendedContext(),
+          isBrain ? brain.getStatus("listening") : "LISTENING • EN ↔ RU"
         );
-        if (latencyValueEl) latencyValueEl.textContent = "// LIVE";
+        setStatus(view.pill, view.hud);
+        if (latencyValueEl) latencyValueEl.textContent = view.latency;
+        if (view.toast) showToast(view.toast);
 
         // Ultra-short natural greeting once per session; mic keeps streaming
         // immediately so the user can barge in without waiting.
@@ -632,17 +672,17 @@ CRITICAL TRANSLATION RULES:
       },
       onError: (err) => {
         console.error("[ADAM] Error:", err);
+        sessionError = err.message || "Connection error.";
         setStatus("API ERROR — CHECK SETTINGS", "ERROR");
         if (brainAiText) {
-          brainAiText.textContent = err.message || "Connection error.";
+          brainAiText.textContent = sessionError;
           brainAiText.setAttribute("dir", "ltr");
         }
       },
       onClose: (info) => {
         if (!info.wasManual && isListening) {
-          const detail = info.reason
-            ? `Closed (${info.code}): ${info.reason}`
-            : `Closed (${info.code}). Check model or API key.`;
+          const detail = window.ADAMSessionGuard.buildCloseDetail(info, sessionError);
+          stopSession(true);
           setStatus(`DISCONNECTED (${info.code})`, "OFFLINE");
           if (brainAiText) {
             brainAiText.textContent = detail;
@@ -651,7 +691,17 @@ CRITICAL TRANSLATION RULES:
         }
       },
     });
-    liveClient.connect();
+    const connectError = window.ADAMSessionGuard.safeConnect(liveClient);
+    if (connectError) {
+      console.error("[ADAM] Failed to connect:", connectError);
+      setStatus("CONNECTION FAILED", "ERROR");
+      if (brainAiText) {
+        brainAiText.textContent = connectError.message || "Connection error.";
+        brainAiText.setAttribute("dir", "ltr");
+      }
+      stopSession(true);
+      return;
+    }
 
     // Stream 16kHz PCM audio chunks + local VAD (small buffer = low latency)
     scriptNode = audioContext.createScriptProcessor(1024, 1, 1);
@@ -751,8 +801,19 @@ CRITICAL TRANSLATION RULES:
   }
 
   function toggleListening() {
-    if (isListening) stopSession();
-    else startSession({ isAutoBoot: false });
+    if (isListening) {
+      // The first tap may have just been consumed by the audio-unlock handler
+      // (capture phase). Do not stop the session on that same tap.
+      if (audioUnlock.isRecentlyUnlocked(600)) return;
+      if (audioUnlock.hasSuspendedContext()) {
+        audioUnlock.resumeAudioContexts();
+        showToast("Audio activated. Tap the orb again to pause.");
+        return;
+      }
+      stopSession();
+    } else {
+      startSession({ isAutoBoot: false });
+    }
   }
 
   if (micToggleBtn) micToggleBtn.addEventListener("click", toggleListening);

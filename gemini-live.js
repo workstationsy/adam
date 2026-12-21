@@ -65,12 +65,17 @@
         : `models/${this.model}`;
 
       const url = `${WS_ENDPOINT}?key=${encodeURIComponent(this.apiKey)}`;
-      this.ws = new WebSocket(url);
+      const ws = new WebSocket(url);
+      this.ws = ws;
 
-      this.ws.addEventListener("open", () => {
+      ws.addEventListener("open", () => {
         console.info("[ADAM GeminiLive] WebSocket opened, sending setup for model:", normalizedModel);
         this.onOpen();
 
+        // NOTE: The Live API wire schema puts realtimeInputConfig and the
+        // transcription configs at the top level of `setup`, NOT inside
+        // `generationConfig`. Unknown fields inside generationConfig make the
+        // server reject the session setup, which results in no responses.
         const setupPayload = {
           setup: {
             model: normalizedModel,
@@ -83,18 +88,18 @@
                   },
                 },
               },
-              inputAudioTranscription: {},
-              outputAudioTranscription: {},
-              realtimeInputConfig: {
-                // High-sensitivity VAD + immediate barge-in for near-instant replies.
-                automaticActivityDetection: {
-                  silenceDurationMs: this.silenceDurationMs,
-                  prefixPaddingMs: 120,
-                  startOfSpeechSensitivity: "START_SENSITIVITY_HIGH",
-                  endOfSpeechSensitivity: "END_SENSITIVITY_HIGH",
-                },
-                activityHandling: "START_OF_ACTIVITY_INTERRUPTS",
+            },
+            inputAudioTranscription: {},
+            outputAudioTranscription: {},
+            realtimeInputConfig: {
+              // High-sensitivity VAD + immediate barge-in for near-instant replies.
+              automaticActivityDetection: {
+                silenceDurationMs: this.silenceDurationMs,
+                prefixPaddingMs: 120,
+                startOfSpeechSensitivity: "START_SENSITIVITY_HIGH",
+                endOfSpeechSensitivity: "END_SENSITIVITY_HIGH",
               },
+              activityHandling: "START_OF_ACTIVITY_INTERRUPTS",
             },
           },
         };
@@ -120,7 +125,8 @@
         this._send(setupPayload);
       });
 
-      this.ws.addEventListener("message", async (event) => {
+      ws.addEventListener("message", async (event) => {
+        if (this.ws !== ws) return;
         try {
           const text =
             typeof event.data === "string"
@@ -133,13 +139,15 @@
         }
       });
 
-      this.ws.addEventListener("error", () => {
+      ws.addEventListener("error", () => {
+        if (this.ws !== ws) return;
         this.onError(
           new Error("WebSocket connection error. Check your API key and model name.")
         );
-      );
+      });
 
-      this.ws.addEventListener("close", (event) => {
+      ws.addEventListener("close", (event) => {
+        if (this.ws !== ws) return; // Ignore close events from replaced sockets
         console.warn("[ADAM GeminiLive] Closed:", event.code, event.reason);
         this.isReady = false;
         this.onClose({
@@ -152,6 +160,7 @@
 
     _handleServerMessage(msg) {
       if (msg.error) {
+        console.error("[ADAM GeminiLive] Server error:", msg.error);
         // Thinking-config fallback: if thinking config caused the setup to fail,
         // reconnect once without thinking config and do not reject the connection.
         if (
@@ -180,15 +189,13 @@
         return;
       }
 
-      // Handle usage metadata if present in serverContent or top-level
+      // Record usage metadata but keep processing the same frame, since the
+      // server may attach usageMetadata alongside serverContent.
       if (msg.usageMetadata) {
         this.onUsageMetadata(msg.usageMetadata);
-        return;
       }
-      
       if (msg.serverContent && msg.serverContent.usageMetadata) {
         this.onUsageMetadata(msg.serverContent.usageMetadata);
-        return;
       }
 
       if (msg.toolCall && Array.isArray(msg.toolCall.functionCalls)) {

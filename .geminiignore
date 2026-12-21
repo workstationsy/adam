@@ -1,3 +1,29 @@
+# Binary / visual assets (not needed by coding agents)
 assets/
+design/
+*.jpg
+*.jpeg
+*.png
+
+# Logs & temp files
 *.log
+*.tmp
+
+# Git, dependencies & editor metadata
 .git/
+node_modules/
+dist/
+build/
+.vscode/
+.idea/
+
+# Secrets & local environment (never expose API keys)
+.env
+.env.*
+*.key
+*.pem
+config.local.*
+secrets.*
+
+# Local handoff plan
+PROJECT_PLAN.md

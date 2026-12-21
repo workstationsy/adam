@@ -15,6 +15,8 @@
   <script src="./gemini-live.js" defer></script>
   <script src="./usage-tracker.js" defer></script>
   <script src="./brain.js" defer></script>
+  <script src="./audio-unlock.js" defer></script>
+  <script src="./session-guard.js" defer></script>
   <script src="./app.js" defer></script>
 </head>
 <body class="mode-brain">
@@ -38,6 +40,14 @@
       </div>
 
       <div class="topbar-right">
+        <button class="icon-btn" id="openHubBtn" type="button" title="Open Sub-Agents" aria-label="Open Sub-Agents">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="7" height="7" rx="1.5"></rect>
+            <rect x="14" y="3" width="7" height="7" rx="1.5"></rect>
+            <rect x="3" y="14" width="7" height="7" rx="1.5"></rect>
+            <rect x="14" y="14" width="7" height="7" rx="1.5"></rect>
+          </svg>
+        </button>
         <span class="hud-clock" id="hudClock" aria-label="Current time">00:00:00</span>
       </div>
     </header>
