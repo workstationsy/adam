@@ -1,5 +1,5 @@
 /* ==========================================================================
-   ADAM — Step 4: Live Mic, Gemini Live API, Idiomatic Rules & 24kHz Playback
+   ADAM — Luminous Nucleus Brain, Radial Radio-Wave Equalizer & Auto Greeting
    ========================================================================== */
 
 (() => {
@@ -15,71 +15,79 @@
     "models/gemini-live-duplex-1",
   ];
 
+  // Primary Central Brain voice assistant instructions
+  const BRAIN_SYSTEM_INSTRUCTION = `
+You are ADAM, a serious, concise, direct personal AI voice assistant.
+- Be strictly factual, brief, and to the point.
+- NO filler words, NO small talk, NO flattering remarks, NO unnecessary elaboration, and NO unrequested suggestions.
+- Answer ONLY what the user explicitly asks, using as few words as needed.
+- Respond in the user's language (default to Arabic).
+- VOICE COMMAND: If the user says "الوضع الروسي" or "Russian mode" (or asks to open/start Russian translation mode), IMMEDIATELY call the tool activate_translator_mode. Do NOT add extra talk.
+- Never output internal reasoning, markdown, or asterisks. Speak only the direct answer.
+`.trim();
+
   /*
    * LANGUAGE ALLOWLIST NOTE (Future Expansion):
-   * Currently locked strictly to English (EN) <-> Russian (RU) for maximum
-   * detection accuracy and zero cross-language hallucinations.
-   * Additional languages (e.g., Arabic [AR], German [DE], etc.) can be added
-   * in the future by updating IDIOMATIC_SYSTEM_INSTRUCTION, ALLOWED_LETTER_RE,
+   * Live Translator mode is currently locked strictly to English (EN) <-> Russian (RU)
+   * for maximum detection accuracy. Additional languages (e.g., Arabic [AR], German [DE])
+   * can be added back later in TRANSLATOR_SYSTEM_INSTRUCTION, ALLOWED_LETTER_RE,
    * detectLangCode(), and the UI direction chips in index.html.
    */
-  const IDIOMATIC_SYSTEM_INSTRUCTION = `
+  const TRANSLATOR_SYSTEM_INSTRUCTION = `
 You are ADAM, a real-time voice idiomatic interpreter.
 
+EXIT COMMAND (HIGHEST PRIORITY):
+- If the user says "terminate", IMMEDIATELY call the tool terminate_translator_mode. Do NOT translate the word "terminate".
+
 ALLOWED LANGUAGES ONLY (STRICT ALLOWLIST):
-- The user ONLY speaks these 2 languages: English (EN) and Russian (RU).
+- The user ONLY speaks English (EN) and Russian (RU).
 - NEVER assume, transcribe, or interpret the user's speech as Arabic, German, Korean, Chinese, Japanese, French, Spanish, or ANY other language outside {EN, RU}.
-- If audio is very short or noisy, always match it to the closest natural phrase in EN or RU only.
 
 STRICT LANGUAGE DIRECTION RULES:
-1. If the user speaks English (EN) -> translate and speak OUT LOUD in natural Russian (RU).
-2. If the user speaks Russian (RU) -> translate and speak OUT LOUD in natural English (EN).
+1. English (EN) -> translate and speak OUT LOUD in natural Russian (RU).
+2. Russian (RU) -> translate and speak OUT LOUD in natural English (EN).
 
 CRITICAL TRANSLATION RULES:
 - NEVER translate literally word-for-word.
-- Capture the true intended meaning, tone, emotion, and cultural nuance.
-- Use natural equivalent idioms, slang, and everyday expressions in the target language.
-  Example: "Break a leg!" -> "Ни пуха, ни пера!"
-  Example: "Не вешай нос!" -> "Keep your chin up!"
-
-OUTPUT FORMAT:
-- Speak ONLY the final natural translation in the target language.
-- Do NOT explain your reasoning, do NOT add quotes, prefixes, notes, or conversational filler.
-- Be patient and wait until the speaker finishes their complete thought before translating.
+- Capture true meaning, tone, and equivalent idioms (e.g. "Break a leg!" -> "Ни пуха, ни пера!").
+- Speak ONLY the final natural translation. No explanations, notes, or fillers.
 `.trim();
 
-  // Preview samples currently limited to EN <-> RU.
-  // Future languages (e.g., AR, DE) can be appended here when re-enabled.
-  const SAMPLE_PHRASES = [
+  // Gemini Live Function Calling tools for voice-controlled mode switching
+  const BRAIN_TOOLS = [
     {
-      group: "to_ru",
-      srcLang: "EN",
-      srcLabel: "EN · DETECTED (PREVIEW)",
-      srcText: "Break a leg!",
-      srcDir: "ltr",
-      tgtLang: "RU",
-      tgtLabel: "RU · IDIOMATIC",
-      tgtText: "Ни пуха, ни пера!",
-      tgtDir: "ltr",
-    },
-    {
-      group: "to_en",
-      srcLang: "RU",
-      srcLabel: "RU · DETECTED (PREVIEW)",
-      srcText: "Не вешай нос, всё наладится!",
-      srcDir: "ltr",
-      tgtLang: "EN",
-      tgtLabel: "EN · IDIOMATIC",
-      tgtText: "Keep your chin up, everything will work out!",
-      tgtDir: "ltr",
+      functionDeclarations: [
+        {
+          name: "activate_translator_mode",
+          description:
+            "Open and activate the Live Translator agent (EN <-> RU) when the user says 'الوضع الروسي' or 'Russian mode'.",
+          parameters: { type: "OBJECT", properties: {} },
+        },
+      ],
     },
   ];
 
+  const TRANSLATOR_TOOLS = [
+    {
+      functionDeclarations: [
+        {
+          name: "terminate_translator_mode",
+          description:
+            "Stop the Live Translator and return to the central ADAM Brain when the user says 'terminate'.",
+          parameters: { type: "OBJECT", properties: {} },
+        },
+      ],
+    },
+  ];
+
+  // Backup instant transcript triggers (works even before toolCall returns)
+  const ACTIVATE_TRANSLATOR_RE = /الوضع\s*الروسي|russian\s*mode/i;
+  const TERMINATE_TRANSLATOR_RE = /\bterminate\b|تيرمينيت|ترمينيت/i;
+
   const AGENT_MESSAGES = {
-    translator: "Live Translator is active. Tap the mic to start listening.",
     research: "Research Agent (Knowledge Graph) is planned for a future phase.",
     coding: "Coding Agent (Synthesis) is planned for a future phase.",
-    browser: "Browser Agent (Web Automation) is planned for a future phase.",
+    browser: "Browser Agent (Web Agent) is planned for a future phase.",
     automations: "Automations Agent (Workflows) is planned for a future phase.",
   };
 
@@ -91,10 +99,14 @@ OUTPUT FORMAT:
   const brainOrbWrap = document.getElementById("brainOrbWrap");
   const micToggleBtn = document.getElementById("micToggleBtn");
 
-  const waveformCanvas = document.getElementById("waveformCanvas");
-  const waveCtx = waveformCanvas ? waveformCanvas.getContext("2d") : null;
+  const brainUserText = document.getElementById("brainUserText");
+  const brainAiText = document.getElementById("brainAiText");
+
+  const radialCanvas = document.getElementById("radialWaveCanvas");
+  const radialCtx = radialCanvas ? radialCanvas.getContext("2d") : null;
 
   const dirChips = document.querySelectorAll(".dir-chip");
+  const backToBrainBtn = document.getElementById("backToBrainBtn");
   const sourceLangLabel = document.getElementById("sourceLangLabel");
   const sourceLangTag = document.getElementById("sourceLangTag");
   const sourceText = document.getElementById("sourceText");
@@ -115,16 +127,20 @@ OUTPUT FORMAT:
   const agentsModal = document.getElementById("agentsModal");
   const openHubBtn = document.getElementById("openHubBtn");
   const closeAgentsBtn = document.getElementById("closeAgentsBtn");
-
-  const agentNodes = document.querySelectorAll("[data-agent]");
+  const agentButtons = document.querySelectorAll("[data-agent]");
   const toastEl = document.getElementById("toast");
 
-  // Runtime State
+  // App Mode & Runtime State
+  let currentMode = "brain"; // "brain" | "translator"
   let isListening = false;
-  let sampleIndex = 0;
+  let hasGreetedThisSession = false;
+  let awaitingUserUnlock = false;
   let toastTimer = null;
+
+  // Visualizer State
+  const BAR_COUNT = 72;
+  const smoothedBars = new Float32Array(BAR_COUNT);
   let wavePhase = 0;
-  let waveAmplitude = 6;
 
   // Audio & Playback State
   let audioContext = null;
@@ -139,13 +155,17 @@ OUTPUT FORMAT:
   let liveClient = null;
   let freqData = null;
 
-  // Local VAD State
+  // VAD State
   let isUserSpeaking = false;
   let lastSpeechAt = 0;
   let speechEndedAt = 0;
   let waitingFirstResponse = false;
   let currentInputBuffer = "";
   let currentOutputBuffer = "";
+
+  // Strictly allow ONLY English (ASCII Latin) and Russian (Cyrillic) in Translator Mode.
+  const DISALLOWED_SCRIPTS_RE = /[\u0590-\u05FF\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\u0900-\u097F\u0E00-\u0E7F\u1100-\u11FF\u3040-\u30FF\u3130-\u318F\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF]/;
+  const ALLOWED_EN_RU_RE = /[A-Za-z\u0400-\u04FF]/;
 
   // -------------------------------------------------------------------------
   // Helpers
@@ -157,7 +177,7 @@ OUTPUT FORMAT:
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
       toastEl.hidden = true;
-    }, 3600);
+    }, 3400);
   }
 
   function setStatus(pillText, hudText) {
@@ -170,7 +190,6 @@ OUTPUT FORMAT:
   }
 
   function detectLangCode(text) {
-    // Future expansion: add AR / DE detection rules here when re-enabled.
     if (/[\u0400-\u04FF]/.test(text)) return "RU";
     return "EN";
   }
@@ -182,22 +201,46 @@ OUTPUT FORMAT:
       .trim();
   }
 
-  // Strictly allow ONLY English (ASCII Latin) and Russian (Cyrillic).
-  // Future expansion: extend ALLOWED_LETTER_RE (e.g., Arabic \u0600-\u06FF, German À-ÿ).
-  const DISALLOWED_SCRIPTS_RE = /[\u0590-\u05FF\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\u0900-\u097F\u0E00-\u0E7F\u1100-\u11FF\u3040-\u30FF\u3130-\u318F\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF]/;
-  const ALLOWED_LETTER_RE = /[A-Za-z\u0400-\u04FF]/;
-
-  function isAllowedTranscript(text) {
+  function isAllowedEnRu(text) {
     const clean = String(text || "").trim();
     if (!clean) return false;
     if (DISALLOWED_SCRIPTS_RE.test(clean)) return false;
-    return ALLOWED_LETTER_RE.test(clean);
+    return ALLOWED_EN_RU_RE.test(clean);
   }
 
   function updateDirectionChips(isToRu) {
     dirChips.forEach((chip, i) => {
       chip.classList.toggle("active", (i === 0 && isToRu) || (i === 1 && !isToRu));
     });
+  }
+
+  // -------------------------------------------------------------------------
+  // Mode Switching (Brain Focus <-> Live Translator)
+  // -------------------------------------------------------------------------
+  function setMode(mode) {
+    if (mode === currentMode) return;
+    currentMode = mode;
+    document.body.classList.toggle("mode-brain", mode === "brain");
+    document.body.classList.toggle("mode-translator", mode === "translator");
+
+    agentButtons.forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.agent === mode);
+    });
+
+    if (mode === "translator") {
+      showToast("Live Translator Mode (EN ↔ RU)");
+    }
+
+    // Reconnect with the right system instruction if already live
+    if (isListening) {
+      hasGreetedThisSession = true;
+      stopSession(true);
+      startSession({ isAutoBoot: false });
+    }
+  }
+
+  if (backToBrainBtn) {
+    backToBrainBtn.addEventListener("click", () => setMode("brain"));
   }
 
   // -------------------------------------------------------------------------
@@ -216,9 +259,7 @@ OUTPUT FORMAT:
   }
 
   function enqueuePcmAudio(base64Pcm) {
-    if (!window.adamAudioUtils || !window.adamAudioUtils.base64Pcm16ToFloat32) {
-      return;
-    }
+    if (!window.adamAudioUtils || !window.adamAudioUtils.base64Pcm16ToFloat32) return;
     const ctx = ensurePlaybackContext();
     const float32 = window.adamAudioUtils.base64Pcm16ToFloat32(base64Pcm);
     if (!float32.length) return;
@@ -235,15 +276,23 @@ OUTPUT FORMAT:
     nextPlaybackTime = startAt + buffer.duration;
 
     isAiSpeaking = true;
-    setStatus("SPEAKING TRANSLATION...", "SPEAKING");
+    document.body.classList.add("is-speaking");
+    setStatus(
+      currentMode === "brain" ? "ADAM SPEAKING..." : "SPEAKING TRANSLATION...",
+      "SPEAKING"
+    );
     activeAudioSources.push(source);
 
     source.onended = () => {
       activeAudioSources = activeAudioSources.filter((s) => s !== source);
       if (activeAudioSources.length === 0) {
         isAiSpeaking = false;
+        document.body.classList.remove("is-speaking");
         if (isListening) {
-          setStatus("LISTENING • SMART TURN-TAKING", "LIVE");
+          setStatus(
+            currentMode === "brain" ? "LISTENING — SPEAK TO ADAM" : "LISTENING • EN ↔ RU",
+            "LIVE"
+          );
         }
       }
     };
@@ -254,11 +303,12 @@ OUTPUT FORMAT:
       try {
         source.stop();
       } catch (_) {
-        // ignore already stopped
+        // ignore
       }
     });
     activeAudioSources = [];
     isAiSpeaking = false;
+    document.body.classList.remove("is-speaking");
     if (playbackContext) {
       nextPlaybackTime = playbackContext.currentTime;
     }
@@ -269,8 +319,7 @@ OUTPUT FORMAT:
   // -------------------------------------------------------------------------
   function updateClock() {
     if (!hudClock) return;
-    const now = new Date();
-    hudClock.textContent = now.toLocaleTimeString("en-GB", { hour12: false });
+    hudClock.textContent = new Date().toLocaleTimeString("en-GB", { hour12: false });
   }
   updateClock();
   setInterval(updateClock, 1000);
@@ -309,20 +358,19 @@ OUTPUT FORMAT:
   }
 
   function saveSettings() {
-    if (apiKeyInput) {
-      localStorage.setItem(STORAGE_KEY_API, apiKeyInput.value.trim());
-    }
+    if (apiKeyInput) localStorage.setItem(STORAGE_KEY_API, apiKeyInput.value.trim());
     if (modelInput) {
-      localStorage.setItem(
-        STORAGE_KEY_MODEL,
-        modelInput.value.trim() || DEFAULT_MODEL
-      );
+      localStorage.setItem(STORAGE_KEY_MODEL, modelInput.value.trim() || DEFAULT_MODEL);
     }
-    if (pauseSlider) {
-      localStorage.setItem(STORAGE_KEY_PAUSE, pauseSlider.value);
-    }
+    if (pauseSlider) localStorage.setItem(STORAGE_KEY_PAUSE, pauseSlider.value);
     closeSettings();
     showToast("Settings saved locally.");
+
+    // Connect immediately if user just added their API key
+    if (!isListening && getSettings().apiKey) {
+      hasGreetedThisSession = false;
+      startSession({ isAutoBoot: false });
+    }
   }
 
   if (openSettingsTop) openSettingsTop.addEventListener("click", openSettings);
@@ -341,7 +389,7 @@ OUTPUT FORMAT:
   }
 
   // -------------------------------------------------------------------------
-  // Mobile Agents Drawer
+  // Sub-Agents Drawer
   // -------------------------------------------------------------------------
   function openAgents() {
     if (agentsModal) agentsModal.hidden = false;
@@ -358,65 +406,47 @@ OUTPUT FORMAT:
     });
   }
 
-  agentNodes.forEach((node) => {
-    node.addEventListener("click", () => {
-      const id = node.dataset.agent;
-      showToast(AGENT_MESSAGES[id] || "Agent module coming soon.");
-      if (id === "translator") closeAgents();
-    });
-  });
-
-  // -------------------------------------------------------------------------
-  // Sample Idiomatic Phrase Cycling (Preview)
-  // -------------------------------------------------------------------------
-  function renderSample(sample) {
-    if (!sample) return;
-    if (sourceLangLabel) sourceLangLabel.textContent = sample.srcLabel;
-    if (sourceLangTag) sourceLangTag.textContent = sample.srcLang;
-    if (sourceText) {
-      sourceText.textContent = sample.srcText;
-      sourceText.setAttribute("dir", sample.srcDir);
-    }
-    if (targetLangLabel) targetLangLabel.textContent = sample.tgtLabel;
-    if (targetLangTag) targetLangTag.textContent = sample.tgtLang;
-    if (targetText) {
-      targetText.textContent = sample.tgtText;
-      targetText.setAttribute("dir", sample.tgtDir);
-    }
-    updateDirectionChips(sample.group === "to_ru");
-  }
-
-  dirChips.forEach((chip, index) => {
-    chip.addEventListener("click", () => {
-      if (index === 0) {
-        const toRu = SAMPLE_PHRASES.filter((p) => p.group === "to_ru");
-        sampleIndex = (sampleIndex + 1) % toRu.length;
-        renderSample(toRu[sampleIndex]);
+  agentButtons.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.dataset.agent;
+      if (id === "brain" || id === "translator") {
+        setMode(id);
+        closeAgents();
       } else {
-        const toEn = SAMPLE_PHRASES.find((p) => p.group === "to_en");
-        renderSample(toEn);
+        showToast(AGENT_MESSAGES[id] || "Agent module coming soon.");
       }
     });
   });
 
   // -------------------------------------------------------------------------
-  // Real Microphone Capture + Smart Turn-Taking (VAD) + Gemini Live Audio
+  // Start / Stop Live Session (Auto-Connect + Greeting)
   // -------------------------------------------------------------------------
-  async function startSession() {
+  async function startSession({ isAutoBoot = false } = {}) {
     if (isListening) return;
 
     const settings = getSettings();
 
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      showToast("Microphone API requires HTTPS or localhost.");
+    if (!settings.apiKey) {
+      setStatus("ADD API KEY IN SETTINGS", "STANDBY");
+      if (brainAiText) {
+        brainAiText.textContent = "Open Settings (⚙️) to connect your Gemini API key.";
+        brainAiText.setAttribute("dir", "ltr");
+      }
       return;
     }
 
-    // Unlock audio playback on user gesture (important on mobile browsers)
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setStatus("HTTPS REQUIRED FOR MIC", "OFFLINE");
+      if (brainAiText) {
+        brainAiText.textContent = "Open over HTTPS or localhost to enable live voice.";
+      }
+      return;
+    }
+
     ensurePlaybackContext();
 
     try {
-      setStatus("REQUESTING MIC PERMISSION...", "MIC INIT");
+      setStatus("LISTENING INITIALIZATION...", "MIC INIT");
       micStream = await navigator.mediaDevices.getUserMedia({
         audio: {
           echoCancellation: true,
@@ -425,10 +455,19 @@ OUTPUT FORMAT:
         },
       });
     } catch (_) {
-      setStatus("MIC PERMISSION DENIED", "MIC ERROR");
-      showToast("Could not access microphone. Check browser permissions.");
+      awaitingUserUnlock = true;
+      setStatus("TAP ANYWHERE TO WAKE ADAM", "STANDBY");
+      if (brainAiText) {
+        brainAiText.textContent = "Tap the orb once to activate microphone & greet ADAM.";
+        brainAiText.setAttribute("dir", "ltr");
+      }
+      if (!isAutoBoot) {
+        showToast("Microphone permission denied. Check browser settings.");
+      }
       return;
     }
+
+    awaitingUserUnlock = false;
 
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     audioContext = new AudioCtx();
@@ -436,40 +475,105 @@ OUTPUT FORMAT:
 
     analyserNode = audioContext.createAnalyser();
     analyserNode.fftSize = 256;
-    analyserNode.smoothingTimeConstant = 0.78;
+    analyserNode.smoothingTimeConstant = 0.72;
     freqData = new Uint8Array(analyserNode.frequencyBinCount);
     sourceNode.connect(analyserNode);
 
-    if (settings.apiKey && window.GeminiLiveClient) {
-      setStatus("CONNECTING TO GEMINI LIVE...", "CONNECTING");
-      liveClient = new window.GeminiLiveClient({
-        apiKey: settings.apiKey,
-        model: settings.model,
-        silenceDurationMs: settings.pauseMs,
-        systemInstruction: IDIOMATIC_SYSTEM_INSTRUCTION,
-        onSetupComplete: () => {
-          setStatus("LISTENING • SMART TURN-TAKING", "LIVE");
-          if (latencyValueEl) latencyValueEl.textContent = "// READY";
-          showToast("Connected to Gemini Live — start speaking!");
-        },
-        onInputTranscript: (chunk) => {
-          if (waitingFirstResponse && speechEndedAt) {
-            const ms = Date.now() - speechEndedAt;
-            if (latencyValueEl) latencyValueEl.textContent = `// ${ms}ms`;
-            waitingFirstResponse = false;
-          }
-          if (!isAllowedTranscript(chunk)) {
-            if (!currentInputBuffer.trim()) {
-              if (sourceLangLabel) sourceLangLabel.textContent = "EN / RU ONLY";
-              if (sourceText) {
-                sourceText.textContent = "(Speech heard — filtering non-EN/RU script)";
-                sourceText.setAttribute("dir", "ltr");
-              }
+    const isBrain = currentMode === "brain";
+    const systemInstruction = isBrain
+      ? BRAIN_SYSTEM_INSTRUCTION
+      : TRANSLATOR_SYSTEM_INSTRUCTION;
+    const tools = isBrain ? BRAIN_TOOLS : TRANSLATOR_TOOLS;
+
+    setStatus("CONNECTING TO ADAM...", "CONNECTING");
+    if (isBrain && brainAiText) {
+      brainAiText.textContent = "Connecting to primary AI brain...";
+      brainAiText.setAttribute("dir", "ltr");
+    }
+
+    liveClient = new window.GeminiLiveClient({
+      apiKey: settings.apiKey,
+      model: settings.model,
+      silenceDurationMs: settings.pauseMs,
+      systemInstruction,
+      tools,
+      onSetupComplete: () => {
+        setStatus(
+          isBrain ? "LISTENING — SPEAK TO ADAM" : "LISTENING • EN ↔ RU",
+          "LIVE"
+        );
+        if (latencyValueEl) latencyValueEl.textContent = "// LIVE";
+
+        // Greet the user briefly and directly on initial Brain connection
+        if (isBrain && !hasGreetedThisSession) {
+          hasGreetedThisSession = true;
+          liveClient.sendText(
+            "Say only: 'مرحباً، أنا آدم. بماذا أساعدك؟' — nothing else."
+          );
+        }
+      },
+      onToolCall: (functionCalls) => {
+        for (const call of functionCalls) {
+          if (call.name === "activate_translator_mode") {
+            if (liveClient) {
+              liveClient.sendToolResponse([
+                { id: call.id, name: call.name, response: { ok: true } },
+              ]);
             }
+            setMode("translator");
             return;
           }
-          currentInputBuffer += chunk;
-          const clean = currentInputBuffer.trim();
+          if (call.name === "terminate_translator_mode") {
+            if (liveClient) {
+              liveClient.sendToolResponse([
+                { id: call.id, name: call.name, response: { ok: true } },
+              ]);
+            }
+            setMode("brain");
+            return;
+          }
+        }
+      },
+      onInputTranscript: (chunk) => {
+        if (waitingFirstResponse && speechEndedAt) {
+          const ms = Date.now() - speechEndedAt;
+          if (latencyValueEl) latencyValueEl.textContent = `// ${ms}ms`;
+          waitingFirstResponse = false;
+        }
+
+        // Voice command triggers (instant local fallback alongside Gemini toolCall)
+        const combinedInput = `${currentInputBuffer}${chunk}`;
+        if (currentMode === "brain" && ACTIVATE_TRANSLATOR_RE.test(combinedInput)) {
+          currentInputBuffer = "";
+          currentOutputBuffer = "";
+          setMode("translator");
+          return;
+        }
+        if (currentMode === "translator" && TERMINATE_TRANSLATOR_RE.test(combinedInput)) {
+          currentInputBuffer = "";
+          currentOutputBuffer = "";
+          setMode("brain");
+          return;
+        }
+
+        if (currentMode === "translator" && !isAllowedEnRu(chunk)) {
+          if (!currentInputBuffer.trim() && sourceText) {
+            sourceLangLabel.textContent = "EN / RU ONLY";
+            sourceText.textContent = "(Listening for EN / RU...)";
+            sourceText.setAttribute("dir", "ltr");
+          }
+          return;
+        }
+        currentInputBuffer += chunk;
+        const clean = currentInputBuffer.trim();
+
+        if (currentMode === "brain") {
+          if (brainUserText) {
+            brainUserText.textContent = clean;
+            brainUserText.setAttribute("dir", detectTextDir(clean));
+            brainUserText.hidden = !clean;
+          }
+        } else {
           const srcCode = detectLangCode(clean);
           if (sourceText) {
             sourceText.textContent = clean;
@@ -478,16 +582,24 @@ OUTPUT FORMAT:
           if (sourceLangTag) sourceLangTag.textContent = srcCode;
           if (sourceLangLabel) sourceLangLabel.textContent = `${srcCode} · DETECTED`;
           updateDirectionChips(srcCode !== "RU");
-        },
-        onOutputTranscript: (chunk) => {
-          if (waitingFirstResponse && speechEndedAt) {
-            const ms = Date.now() - speechEndedAt;
-            if (latencyValueEl) latencyValueEl.textContent = `// ${ms}ms`;
-            waitingFirstResponse = false;
+        }
+      },
+      onOutputTranscript: (chunk) => {
+        if (waitingFirstResponse && speechEndedAt) {
+          const ms = Date.now() - speechEndedAt;
+          if (latencyValueEl) latencyValueEl.textContent = `// ${ms}ms`;
+          waitingFirstResponse = false;
+        }
+        currentOutputBuffer += chunk;
+        const clean = stripThinkingNoise(currentOutputBuffer);
+        if (!clean) return;
+
+        if (currentMode === "brain") {
+          if (brainAiText) {
+            brainAiText.textContent = clean;
+            brainAiText.setAttribute("dir", detectTextDir(clean));
           }
-          currentOutputBuffer += chunk;
-          const clean = stripThinkingNoise(currentOutputBuffer);
-          if (!clean) return;
+        } else {
           const tgtCode = detectLangCode(clean);
           if (targetText) {
             targetText.textContent = clean;
@@ -495,58 +607,51 @@ OUTPUT FORMAT:
           }
           if (targetLangTag) targetLangTag.textContent = tgtCode;
           if (targetLangLabel) targetLangLabel.textContent = `${tgtCode} · IDIOMATIC`;
-        },
-        onAudioChunk: (base64Pcm) => {
-          if (waitingFirstResponse && speechEndedAt) {
-            const ms = Date.now() - speechEndedAt;
-            if (latencyValueEl) latencyValueEl.textContent = `// ${ms}ms`;
-            waitingFirstResponse = false;
+        }
+      },
+      onAudioChunk: (base64Pcm) => {
+        if (waitingFirstResponse && speechEndedAt) {
+          const ms = Date.now() - speechEndedAt;
+          if (latencyValueEl) latencyValueEl.textContent = `// ${ms}ms`;
+          waitingFirstResponse = false;
+        }
+        enqueuePcmAudio(base64Pcm);
+      },
+      onInterrupted: () => clearAudioQueue(),
+      onTurnComplete: () => {
+        currentInputBuffer = "";
+        currentOutputBuffer = "";
+        if (!isAiSpeaking && isListening) {
+          setStatus(
+            currentMode === "brain" ? "LISTENING — SPEAK TO ADAM" : "LISTENING • EN ↔ RU",
+            "LIVE"
+          );
+        }
+      },
+      onError: (err) => {
+        console.error("[ADAM] Error:", err);
+        setStatus("API ERROR — CHECK SETTINGS", "ERROR");
+        if (brainAiText) {
+          brainAiText.textContent = err.message || "Connection error.";
+          brainAiText.setAttribute("dir", "ltr");
+        }
+      },
+      onClose: (info) => {
+        if (!info.wasManual && isListening) {
+          const detail = info.reason
+            ? `Closed (${info.code}): ${info.reason}`
+            : `Closed (${info.code}). Check model or API key.`;
+          setStatus(`DISCONNECTED (${info.code})`, "OFFLINE");
+          if (brainAiText) {
+            brainAiText.textContent = detail;
+            brainAiText.setAttribute("dir", "ltr");
           }
-          enqueuePcmAudio(base64Pcm);
-        },
-        onInterrupted: () => {
-          clearAudioQueue();
-        },
-        onTurnComplete: () => {
-          currentInputBuffer = "";
-          currentOutputBuffer = "";
-          if (!isAiSpeaking && isListening) {
-            setStatus("LISTENING • SMART TURN-TAKING", "LIVE");
-          }
-        },
-        onError: (err) => {
-          console.error("[ADAM] Error:", err);
-          setStatus("API ERROR — CHECK MODEL / KEY", "ERROR");
-          if (sourceLangLabel) sourceLangLabel.textContent = "CONNECTION ERROR";
-          if (sourceText) {
-            sourceText.textContent = err.message || "Gemini Live error.";
-            sourceText.setAttribute("dir", "ltr");
-          }
-          showToast(err.message || "Gemini Live error.");
-        },
-        onClose: (info) => {
-          if (!info.wasManual && isListening) {
-            const detail = info.reason
-              ? `Closed (${info.code}): ${info.reason}`
-              : `Closed (${info.code}). Check model name or API key.`;
-            setStatus(`DISCONNECTED (${info.code})`, "OFFLINE");
-            if (sourceLangLabel) sourceLangLabel.textContent = "GEMINI LIVE DISCONNECTED";
-            if (sourceText) {
-              sourceText.textContent = detail;
-              sourceText.setAttribute("dir", "ltr");
-            }
-            showToast(detail);
-          }
-        },
-      });
-      liveClient.connect();
-    } else {
-      setStatus("MIC LIVE • ADD API KEY IN SETTINGS", "LOCAL MIC");
-      if (latencyValueEl) latencyValueEl.textContent = "// LOCAL";
-      showToast("Mic is live! Add your Gemini API key in Settings to translate.");
-    }
+        }
+      },
+    });
+    liveClient.connect();
 
-    // Stream 16kHz PCM chunks + local RMS VAD
+    // Stream 16kHz PCM audio chunks + local VAD
     scriptNode = audioContext.createScriptProcessor(4096, 1, 1);
     const muteGain = audioContext.createGain();
     muteGain.gain.value = 0;
@@ -554,8 +659,6 @@ OUTPUT FORMAT:
     scriptNode.onaudioprocess = (event) => {
       if (!isListening) return;
       const input = event.inputBuffer.getChannelData(0);
-
-      // Avoid feedback loop while ADAM is speaking out loud
       if (isAiSpeaking) return;
 
       let sum = 0;
@@ -568,18 +671,17 @@ OUTPUT FORMAT:
           isUserSpeaking = true;
           currentInputBuffer = "";
           currentOutputBuffer = "";
-          setStatus("LISTENING — SPEAK NATURALLY...", "HEARING");
+          setStatus("HEARING YOU...", "HEARING");
         }
         lastSpeechAt = now;
       } else if (isUserSpeaking && now - lastSpeechAt > settings.pauseMs) {
         isUserSpeaking = false;
         speechEndedAt = now;
         waitingFirstResponse = true;
-        if (liveClient && liveClient.isReady) {
-          setStatus("TRANSLATING...", "PROCESSING");
-        } else {
-          setStatus("MIC LIVE • WAITING FOR YOU...", "LOCAL MIC");
-        }
+        setStatus(
+          currentMode === "brain" ? "THINKING..." : "TRANSLATING...",
+          "PROCESSING"
+        );
       }
 
       if (liveClient && liveClient.isReady && window.adamAudioUtils) {
@@ -599,12 +701,11 @@ OUTPUT FORMAT:
     document.body.classList.add("is-listening");
   }
 
-  function stopSession() {
+  function stopSession(silent = false) {
     isListening = false;
     isUserSpeaking = false;
     waitingFirstResponse = false;
     document.body.classList.remove("is-listening");
-
     clearAudioQueue();
 
     if (liveClient) {
@@ -627,13 +728,15 @@ OUTPUT FORMAT:
     analyserNode = null;
     freqData = null;
 
-    setStatus("STANDBY • SMART TURN-TAKING", "STANDBY");
-    if (latencyValueEl) latencyValueEl.textContent = "// --";
+    if (!silent) {
+      setStatus("PAUSED — TAP ORB TO RESUME", "STANDBY");
+      if (latencyValueEl) latencyValueEl.textContent = "// --";
+    }
   }
 
   function toggleListening() {
     if (isListening) stopSession();
-    else startSession();
+    else startSession({ isAutoBoot: false });
   }
 
   if (micToggleBtn) micToggleBtn.addEventListener("click", toggleListening);
@@ -647,74 +750,115 @@ OUTPUT FORMAT:
     });
   }
 
+  // First-gesture wake fallback when browser blocks auto-mic on load
+  document.addEventListener(
+    "pointerdown",
+    (e) => {
+      if (!awaitingUserUnlock || isListening) return;
+      if (e.target.closest("#settingsModal") || e.target.closest("#agentsModal")) return;
+      if (e.target.closest("#openSettingsBtn") || e.target.closest("#openSettingsTop")) return;
+      startSession({ isAutoBoot: false });
+    },
+    { passive: true }
+  );
+
   // -------------------------------------------------------------------------
-  // Animated Holographic Waveform Canvas (Real Mic Reactive + Standby Idle)
+  // Music-Player Style Circular Radio-Wave Equalizer around Luminous Sphere
   // -------------------------------------------------------------------------
-  function resizeWaveform() {
-    if (!waveformCanvas) return;
+  function resizeRadialCanvas() {
+    if (!radialCanvas) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const rect = waveformCanvas.getBoundingClientRect();
+    const rect = radialCanvas.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
-    waveformCanvas.width = Math.round(rect.width * dpr);
-    waveformCanvas.height = Math.round(rect.height * dpr);
-    waveCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    radialCanvas.width = Math.round(rect.width * dpr);
+    radialCanvas.height = Math.round(rect.height * dpr);
+    radialCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
-  function getMicEnergy() {
-    if (isAiSpeaking) return 0.42 + Math.abs(Math.sin(wavePhase * 1.6)) * 0.25;
-    if (!analyserNode || !freqData || !isListening) return 0;
-    analyserNode.getByteFrequencyData(freqData);
-    let sum = 0;
-    for (let i = 0; i < freqData.length; i++) sum += freqData[i];
-    return sum / (freqData.length * 255);
-  }
-
-  function drawWaveLayer(width, height, color, amp, freq, phaseOffset, lineWidth) {
-    const midY = height / 2;
-    waveCtx.beginPath();
-    waveCtx.strokeStyle = color;
-    waveCtx.lineWidth = lineWidth;
-
-    for (let x = 0; x <= width; x += 2) {
-      const progress = x / width;
-      const envelope = Math.sin(progress * Math.PI);
-      const y =
-        midY +
-        Math.sin(x * freq + wavePhase + phaseOffset) *
-          amp *
-          Math.pow(envelope, 1.8) *
-          (0.65 + 0.35 * Math.sin(wavePhase * 0.7 + x * 0.015));
-      if (x === 0) waveCtx.moveTo(x, y);
-      else waveCtx.lineTo(x, y);
-    }
-    waveCtx.stroke();
-  }
-
-  function animateWaveform() {
-    if (!waveformCanvas || !waveCtx) return;
-    const width = waveformCanvas.getBoundingClientRect().width;
-    const height = waveformCanvas.getBoundingClientRect().height;
+  function renderRadialWaves() {
+    if (!radialCanvas || !radialCtx) return;
+    const width = radialCanvas.getBoundingClientRect().width;
+    const height = radialCanvas.getBoundingClientRect().height;
 
     if (width > 0 && height > 0) {
-      const micEnergy = getMicEnergy();
-      const targetAmp = isListening ? 14 + micEnergy * 115 : 7;
-      waveAmplitude += (targetAmp - waveAmplitude) * 0.14;
-      wavePhase += isListening ? 0.045 + micEnergy * 0.12 : 0.025;
+      radialCtx.clearRect(0, 0, width, height);
 
-      waveCtx.clearRect(0, 0, width, height);
-      drawWaveLayer(width, height, "rgba(56, 189, 248, 0.25)", waveAmplitude * 1.15, 0.032, 0.9, 1.5);
-      drawWaveLayer(width, height, "rgba(52, 211, 153, 0.75)", waveAmplitude * 0.92, 0.045, 0, 2);
-      drawWaveLayer(width, height, "rgba(125, 211, 252, 0.9)", waveAmplitude * 0.62, 0.06, -1.1, 1.4);
+      const cx = width / 2;
+      const cy = height / 2;
+      const baseRadius = Math.min(width, height) * 0.235;
+      const maxBarLen = Math.min(width, height) * 0.215;
+
+      let hasLiveMic = false;
+      if (analyserNode && freqData && isListening && !isAiSpeaking) {
+        analyserNode.getByteFrequencyData(freqData);
+        hasLiveMic = true;
+      }
+
+      wavePhase += isAiSpeaking ? 0.14 : isListening ? 0.055 : 0.022;
+
+      for (let i = 0; i < BAR_COUNT; i++) {
+        const angle = (i / BAR_COUNT) * Math.PI * 2 - Math.PI / 2;
+
+        let target = 0.08 + 0.05 * Math.sin(wavePhase + i * 0.45);
+        if (isAiSpeaking) {
+          // Smooth vibrant music-player spectrum ripple when ADAM speaks
+          const harmonic =
+            Math.abs(Math.sin(wavePhase * 1.4 + i * 0.28)) * 0.55 +
+            Math.abs(Math.cos(wavePhase * 0.9 - i * 0.42)) * 0.35;
+          target = 0.18 + harmonic * 0.72;
+        } else if (hasLiveMic) {
+          // Mirror real mic frequency bins symmetrically around the orb
+          const half = BAR_COUNT / 2;
+          const mirrorIdx = i < half ? i : BAR_COUNT - 1 - i;
+          const bin = Math.min(
+            freqData.length - 1,
+            Math.floor((mirrorIdx / half) * (freqData.length * 0.65))
+          );
+          const norm = freqData[bin] / 255;
+          target = 0.09 + Math.pow(norm, 1.15) * 0.92;
+        }
+
+        smoothedBars[i] += (target - smoothedBars[i]) * (isAiSpeaking || hasLiveMic ? 0.28 : 0.1);
+        const barLen = 6 + smoothedBars[i] * maxBarLen;
+
+        const innerX = cx + Math.cos(angle) * baseRadius;
+        const innerY = cy + Math.sin(angle) * baseRadius;
+        const outerX = cx + Math.cos(angle) * (baseRadius + barLen);
+        const outerY = cy + Math.sin(angle) * (baseRadius + barLen);
+
+        radialCtx.beginPath();
+        radialCtx.moveTo(innerX, innerY);
+        radialCtx.lineTo(outerX, outerY);
+        radialCtx.lineWidth = Math.max(2, width * 0.0068);
+        radialCtx.lineCap = "round";
+
+        const alpha = 0.38 + smoothedBars[i] * 0.62;
+        if (isAiSpeaking) {
+          radialCtx.strokeStyle =
+            i % 2 === 0
+              ? `rgba(125, 211, 252, ${alpha})`
+              : `rgba(52, 211, 153, ${alpha})`;
+        } else if (isListening) {
+          radialCtx.strokeStyle =
+            i % 3 === 0
+              ? `rgba(52, 211, 153, ${alpha})`
+              : `rgba(56, 189, 248, ${alpha})`;
+        } else {
+          radialCtx.strokeStyle = `rgba(56, 189, 248, ${alpha * 0.7})`;
+        }
+
+        radialCtx.stroke();
+      }
     }
 
-    requestAnimationFrame(animateWaveform);
+    requestAnimationFrame(renderRadialWaves);
   }
 
-  window.addEventListener("resize", resizeWaveform);
-  window.addEventListener("beforeunload", stopSession);
+  window.addEventListener("resize", resizeRadialCanvas);
+  window.addEventListener("beforeunload", () => stopSession(true));
   loadSettings();
-  resizeWaveform();
-  animateWaveform();
+  resizeRadialCanvas();
+  renderRadialWaves();
 
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
@@ -723,12 +867,15 @@ OUTPUT FORMAT:
     }
   });
 
-  // Register Service Worker for installable PWA (works over http/https only)
+  // Register Service Worker for installable PWA
   if ("serviceWorker" in navigator && /^https?:$/.test(window.location.protocol)) {
     window.addEventListener("load", () => {
-      navigator.serviceWorker.register("./sw.js").catch(() => {
-        // Ignore registration errors in restricted environments
-      });
+      navigator.serviceWorker.register("./sw.js").catch(() => {});
     });
   }
+
+  // Auto-start ADAM Brain on load in Listening Mode + Spoken Greeting
+  window.addEventListener("load", () => {
+    startSession({ isAutoBoot: true });
+  });
 })();

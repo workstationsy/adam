@@ -13,8 +13,9 @@
   class GeminiLiveClient {
     constructor(options = {}) {
       this.apiKey = (options.apiKey || "").trim();
-      this.model = (options.model || "models/gemini-live-1").trim();
+      this.model = (options.model || "models/gemini-2.5-flash-native-audio-preview-12-2025").trim();
       this.systemInstruction = options.systemInstruction || "";
+      this.tools = Array.isArray(options.tools) ? options.tools : null;
       this.silenceDurationMs = Number(options.silenceDurationMs) || 1300;
       this.voiceName = options.voiceName || "Aoede";
 
@@ -24,6 +25,7 @@
       this.onInputTranscript = options.onInputTranscript || (() => {});
       this.onOutputTranscript = options.onOutputTranscript || (() => {});
       this.onAudioChunk = options.onAudioChunk || (() => {});
+      this.onToolCall = options.onToolCall || (() => {});
       this.onTurnComplete = options.onTurnComplete || (() => {});
       this.onInterrupted = options.onInterrupted || (() => {});
       this.onError = options.onError || (() => {});
@@ -83,6 +85,10 @@
           };
         }
 
+        if (this.tools && this.tools.length > 0) {
+          setupPayload.setup.tools = this.tools;
+        }
+
         this._send(setupPayload);
       });
 
@@ -127,6 +133,11 @@
       if (msg.setupComplete) {
         this.isReady = true;
         this.onSetupComplete();
+        return;
+      }
+
+      if (msg.toolCall && Array.isArray(msg.toolCall.functionCalls)) {
+        this.onToolCall(msg.toolCall.functionCalls);
         return;
       }
 
@@ -190,6 +201,18 @@
         clientContent: {
           turns: [{ role: "user", parts: [{ text }] }],
           turnComplete: true,
+        },
+      });
+      return true;
+    }
+
+    sendToolResponse(functionResponses) {
+      if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.isReady) {
+        return false;
+      }
+      this._send({
+        toolResponse: {
+          functionResponses,
         },
       });
       return true;
