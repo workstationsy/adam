@@ -4,7 +4,7 @@
    Live Gemini API WebSocket requests are always network-only.
    ========================================================================== */
 
-const CACHE_NAME = "adam-pwa-v3";
+const CACHE_NAME = "adam-pwa-v4";
 const APP_SHELL = [
   "./",
   "./index.html",

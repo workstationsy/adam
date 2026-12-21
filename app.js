@@ -508,7 +508,7 @@ CRITICAL TRANSLATION RULES:
         if (isBrain && !hasGreetedThisSession) {
           hasGreetedThisSession = true;
           liveClient.sendText(
-            "Say only: 'مرحباً، أنا آدم. بماذا أساعدك؟' — nothing else."
+            "Say ONLY this exact Arabic phrase out loud: 'جاهز للعمل' — nothing before it and nothing after it."
           );
         }
       },
