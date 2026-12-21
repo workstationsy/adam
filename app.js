@@ -24,21 +24,61 @@
    * German, Korean, and every other language are explicitly rejected by the
    * system instructions and by the script allowlist in Translator Mode.
    */
-  const TRANSLATOR_SYSTEM_INSTRUCTION = `
+  /*
+   * TRANSLATOR DIRECTIONS (blue / red circles):
+   * BLUE circle = English/Arabic → Russian ONLY.
+   * RED circle  = Russian → English ONLY.
+   * The direction is enforced twice:
+   *   1) baked into the system instruction when a translator session starts;
+   *   2) re-sent as a silent [SYSTEM CONTROL] message (clientContent with
+   *      turnComplete:false) whenever the user presses the other circle, so
+   *      switching direction never needs a reconnect.
+   */
+  const TRANSLATOR_DIRECTIONS = {
+    toRu: {
+      id: "toRu",
+      name: "BLUE (English/Arabic → Russian)",
+      sourceLabel: "AR / EN",
+      targetTag: "RU",
+      rule: "Translate English (EN) or Arabic (AR) speech into spoken Russian (RU) ONLY. If the speech is Russian, ignore it completely and stay silent.",
+      controlMessage:
+        "[SYSTEM CONTROL] Active translation direction is now BLUE: ENGLISH or ARABIC → RUSSIAN. Translate EN/AR speech into spoken Russian only. Ignore all Russian speech and stay silent. Never reply to this control message.",
+      placeholder: "Tap the blue circle to go live, or hold it while you speak Arabic or English…",
+    },
+    toEn: {
+      id: "toEn",
+      name: "RED (Russian → English)",
+      sourceLabel: "RU",
+      targetTag: "EN",
+      rule: "Translate Russian (RU) speech into spoken English (EN) ONLY. If the speech is English or Arabic, ignore it completely and stay silent.",
+      controlMessage:
+        "[SYSTEM CONTROL] Active translation direction is now RED: RUSSIAN → ENGLISH. Translate Russian speech into spoken English only. Ignore all English and Arabic speech and stay silent. Never reply to this control message.",
+      placeholder: "Tap the red circle to go live, or hold it while you speak Russian…",
+    },
+  };
+
+  function buildTranslatorSystemInstruction(direction) {
+    const dir = TRANSLATOR_DIRECTIONS[direction] || TRANSLATOR_DIRECTIONS.toRu;
+    return `
 You are ADAM, a real-time voice idiomatic interpreter.
 
 EXIT COMMAND (HIGHEST PRIORITY):
 - If the user says "terminate", IMMEDIATELY call the tool terminate_translator_mode. Do NOT translate the word "terminate".
+
+ACTIVE DIRECTION — CONTROLLED BY THE BLUE / RED CIRCLES ON SCREEN:
+- The client sends silent control messages starting with [SYSTEM CONTROL] that set the ACTIVE DIRECTION. Always obey the most recent one.
+- NEVER speak in response to a [SYSTEM CONTROL] message and NEVER translate it.
+- BLUE direction: English (EN) or Arabic (AR) → spoken Russian (RU) ONLY. Ignore Russian speech completely and stay silent.
+- RED direction: Russian (RU) → spoken English (EN) ONLY. Ignore English and Arabic speech completely and stay silent.
+- Direction at session start: ${dir.name}.
 
 ALLOWED LANGUAGES ONLY (STRICT ALLOWLIST):
 - The user ONLY speaks English (EN), Arabic (AR), and Russian (RU).
 - NEVER assume, transcribe, or interpret the user's speech as German, Korean, Chinese, Japanese, French, Spanish, or ANY other language outside {EN, AR, RU}.
 - If the audio is unclear or sounds like a language outside {EN, AR, RU}, do not guess or switch languages; stay silent or briefly ask in English to repeat in English, Arabic, or Russian.
 
-STRICT LANGUAGE DIRECTION RULES:
-1. English (EN) -> translate and speak OUT LOUD in natural Russian (RU).
-2. Arabic (AR) -> translate and speak OUT LOUD in natural Russian (RU).
-3. Russian (RU) -> translate and speak OUT LOUD in natural Arabic (AR).
+CURRENT DIRECTION RULE (${dir.name}):
+- ${dir.rule}
 
 CRITICAL TRANSLATION RULES:
 - NEVER translate literally word-for-word.
@@ -46,6 +86,7 @@ CRITICAL TRANSLATION RULES:
 - Speak ONLY the final natural translation. No explanations, notes, or fillers.
 - Respond instantly without delay: this is real-time voice interpretation (low latency).
 `.trim();
+  }
 
   // Gemini Live Function Calling tools for voice-controlled mode switching
   const TRANSLATOR_TOOLS = [
@@ -78,14 +119,43 @@ CRITICAL TRANSLATION RULES:
   const statusTextEl = document.getElementById("statusText");
   const brandSettingsBtn = document.getElementById("brandSettingsBtn");
   const brandNameText = document.getElementById("brandNameText");
-  const brainOrbWrap = document.getElementById("brainOrbWrap");
+  const orbBlue = document.getElementById("orbBlue");
+  const orbBlueLabel = document.getElementById("orbBlueLabel");
+  const translatorCard = document.getElementById("translatorCard");
   const micToggleBtn = document.getElementById("micToggleBtn");
 
   const brainUserText = document.getElementById("brainUserText");
   const brainAiText = document.getElementById("brainAiText");
 
-  const radialCanvas = document.getElementById("radialWaveCanvas");
-  const radialCtx = radialCanvas ? radialCanvas.getContext("2d") : null;
+  // Translator orbs (blue = AR/EN → RU, red = RU → EN) drawn on two canvases
+  const BAR_COUNT = 72;
+  function buildRadialOrb(canvasId, dir, palette) {
+    const canvas = document.getElementById(canvasId);
+    return {
+      canvas,
+      ctx: canvas ? canvas.getContext("2d") : null,
+      dir,
+      palette,
+      bars: new Float32Array(BAR_COUNT),
+      phase: 0,
+    };
+  }
+  const radialOrbs = [
+    buildRadialOrb("radialWaveCanvas", "toRu", {
+      speakA: [125, 211, 252],
+      speakB: [52, 211, 153],
+      liveA: [52, 211, 153],
+      liveB: [56, 189, 248],
+      idle: [56, 189, 248],
+    }),
+    buildRadialOrb("radialWaveCanvasRed", "toEn", {
+      speakA: [254, 202, 202],
+      speakB: [248, 113, 113],
+      liveA: [252, 165, 165],
+      liveB: [239, 68, 68],
+      idle: [248, 113, 113],
+    }),
+  ];
 
   const dirChips = document.querySelectorAll(".dir-chip");
   const backToBrainBtn = document.getElementById("backToBrainBtn");
@@ -118,10 +188,21 @@ CRITICAL TRANSLATION RULES:
   let awaitingUserUnlock = false;
   let toastTimer = null;
 
-  // Visualizer State
-  const BAR_COUNT = 72;
-  const smoothedBars = new Float32Array(BAR_COUNT);
-  let wavePhase = 0;
+  // Translator state: active direction + press-and-hold (push-to-talk) buffer.
+  // While holdActive is true, mic chunks are stored in holdChunks and NOTHING
+  // is streamed; on release they are replayed as one turn (+ audioStreamEnd).
+  let activeDirection = "toRu"; // "toRu" (blue) | "toEn" (red)
+  let translatorOrbs = null;
+  let holdActive = false;
+  let holdDir = null;
+  let holdChunks = [];
+  let holdAwaitingReply = false;
+  let holdReplyTimer = null;
+
+  const SPEECH_RMS_THRESHOLD = 0.018;
+  const MAX_GAP_CHUNKS = 10; // ≈210 ms of silence kept between phrases
+
+  // Visualizer state (bar count + per-orb bars/phase live in radialOrbs)
 
   // Audio & Playback State
   let audioContext = null;
@@ -199,10 +280,43 @@ CRITICAL TRANSLATION RULES:
     return ALLOWED_LANG_TEXT_RE.test(clean);
   }
 
-  function updateDirectionChips(isToRu) {
-    dirChips.forEach((chip, i) => {
-      chip.classList.toggle("active", (i === 0 && isToRu) || (i === 1 && !isToRu));
+  // -------------------------------------------------------------------------
+  // Translator Direction (blue = AR/EN → RU, red = RU → EN)
+  // -------------------------------------------------------------------------
+  function getTranslatorListeningStatus() {
+    return activeDirection === "toEn" ? "LISTENING • RU → EN" : "LISTENING • AR/EN → RU";
+  }
+
+  function updateTranslatorDirectionUI({ resetText = false } = {}) {
+    const dir = TRANSLATOR_DIRECTIONS[activeDirection];
+    dirChips.forEach((chip) => {
+      chip.classList.toggle("active", chip.dataset.dir === activeDirection);
     });
+    if (translatorCard) translatorCard.classList.toggle("dir-to-en", activeDirection === "toEn");
+    if (sourceLangLabel) sourceLangLabel.textContent = `${dir.sourceLabel} · DETECTED`;
+    if (sourceLangTag) sourceLangTag.textContent = dir.sourceLabel;
+    if (targetLangLabel) targetLangLabel.textContent = `${dir.targetTag} · IDIOMATIC`;
+    if (targetLangTag) targetLangTag.textContent = dir.targetTag;
+    if (resetText) {
+      if (sourceText) {
+        sourceText.textContent = dir.placeholder;
+        sourceText.setAttribute("dir", "ltr");
+      }
+      if (targetText) targetText.textContent = "—";
+    }
+  }
+
+  function setTranslatorDirection(direction) {
+    const next = TRANSLATOR_DIRECTIONS[direction] ? direction : "toRu";
+    const changed = next !== activeDirection;
+    activeDirection = next;
+    if (translatorOrbs) translatorOrbs.setDirection(activeDirection);
+    updateTranslatorDirectionUI({ resetText: changed });
+
+    // Silent control message: the model switches direction with NO reconnect.
+    if (changed && currentMode === "translator" && isListening && liveClient && liveClient.isReady) {
+      liveClient.sendContext(TRANSLATOR_DIRECTIONS[activeDirection].controlMessage);
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -210,6 +324,7 @@ CRITICAL TRANSLATION RULES:
   // -------------------------------------------------------------------------
   function setMode(mode) {
     if (mode === currentMode) return;
+    if (holdActive) cancelTranslatorPress();
     currentMode = mode;
     document.body.classList.toggle("mode-brain", mode === "brain");
     document.body.classList.toggle("mode-translator", mode === "translator");
@@ -226,8 +341,18 @@ CRITICAL TRANSLATION RULES:
     }
 
     if (mode === "translator") {
-      showToast("Live Translator Mode (AR/EN → RU | RU → AR)");
+      if (translatorOrbs) {
+        translatorOrbs.setDirection(activeDirection);
+        translatorOrbs.setPhase("idle");
+      }
+      updateTranslatorDirectionUI({ resetText: true });
+      showToast("Live Translator — BLUE: AR/EN → RU • RED: RU → EN");
+    } else if (translatorOrbs) {
+      translatorOrbs.setPhase("idle");
     }
+
+    // The red canvas only becomes displayable now; size both after the flip.
+    resizeRadialCanvases();
 
     // Reconnect with the right system instruction if already live
     if (isListening) {
@@ -269,7 +394,7 @@ CRITICAL TRANSLATION RULES:
         setStatus(
           currentMode === "brain"
             ? brain.getStatus("listening")
-            : "LISTENING • AR/EN → RU | RU → AR",
+            : getTranslatorListeningStatus(),
           "LIVE"
         );
       }
@@ -295,6 +420,7 @@ CRITICAL TRANSLATION RULES:
 
     isAiSpeaking = true;
     document.body.classList.add("is-speaking");
+    if (translatorOrbs && currentMode === "translator") translatorOrbs.setPhase("speaking");
     setStatus(
       currentMode === "brain" ? brain.getStatus("speaking") : "SPEAKING TRANSLATION...",
       "SPEAKING"
@@ -308,8 +434,9 @@ CRITICAL TRANSLATION RULES:
         micResumeAt = Date.now() + 220;
         document.body.classList.remove("is-speaking");
         if (isListening) {
+          if (translatorOrbs && currentMode === "translator") translatorOrbs.setPhase("idle");
           setStatus(
-            currentMode === "brain" ? brain.getStatus("listening") : "LISTENING • AR/EN → RU | RU → AR",
+            currentMode === "brain" ? brain.getStatus("listening") : getTranslatorListeningStatus(),
             "LIVE"
           );
         }
@@ -329,6 +456,7 @@ CRITICAL TRANSLATION RULES:
     activeAudioSources = [];
     isAiSpeaking = false;
     document.body.classList.remove("is-speaking");
+    if (translatorOrbs && currentMode === "translator") translatorOrbs.setPhase("idle");
     if (playbackContext) {
       nextPlaybackTime = playbackContext.currentTime;
     }
@@ -515,7 +643,7 @@ CRITICAL TRANSLATION RULES:
     const isBrain = currentMode === "brain";
     const systemInstruction = isBrain
       ? brain.getSystemInstruction()
-      : TRANSLATOR_SYSTEM_INSTRUCTION;
+      : buildTranslatorSystemInstruction(activeDirection);
     const tools = isBrain ? brain.getTools() : TRANSLATOR_TOOLS;
     let sessionError = null;
 
@@ -547,11 +675,18 @@ CRITICAL TRANSLATION RULES:
         audioUnlock.resumeAudioContexts();
         const view = window.ADAMSessionGuard.getSetupAudioView(
           audioUnlock.hasSuspendedContext(),
-          isBrain ? brain.getStatus("listening") : "LISTENING • AR/EN → RU | RU → AR"
+          isBrain ? brain.getStatus("listening") : getTranslatorListeningStatus()
         );
         setStatus(view.pill, view.hud);
         if (latencyValueEl) latencyValueEl.textContent = view.latency;
         if (view.toast) showToast(view.toast);
+
+        // Translator: sync the active direction silently. Covers the case
+        // where the user pressed the other circle while the session connected.
+        if (!isBrain && liveClient && liveClient.isReady) {
+          liveClient.sendContext(TRANSLATOR_DIRECTIONS[activeDirection].controlMessage);
+          if (translatorOrbs) translatorOrbs.setDirection(activeDirection);
+        }
 
         // Ultra-short natural greeting once per session; mic keeps streaming
         // immediately so the user can barge in without waiting.
@@ -583,6 +718,8 @@ CRITICAL TRANSLATION RULES:
         }
       },
       onInputTranscript: (chunk) => {
+        // Push-to-talk: nothing was sent while holding, ignore stray captions.
+        if (currentMode === "translator" && holdActive) return;
         if (waitingFirstResponse && speechEndedAt) {
           const ms = Date.now() - speechEndedAt;
           if (latencyValueEl) latencyValueEl.textContent = `// ${ms}ms`;
@@ -591,6 +728,10 @@ CRITICAL TRANSLATION RULES:
 
         // Voice command triggers (instant local fallback alongside Gemini toolCall)
         const combinedInput = `${currentInputBuffer}${chunk}`;
+        if (combinedInput.includes("[SYSTEM CONTROL]")) {
+          currentInputBuffer = "";
+          return;
+        }
         if (currentMode === "brain" && brain.shouldActivateTranslator(combinedInput)) {
           currentInputBuffer = "";
           currentOutputBuffer = "";
@@ -622,19 +763,25 @@ CRITICAL TRANSLATION RULES:
             brainUserText.hidden = !clean;
           }
         } else {
-          const srcCode = detectLangCode(clean);
+          // Labels follow the active circle, never an auto-switched direction.
+          const dir = TRANSLATOR_DIRECTIONS[activeDirection];
+          const srcCode =
+            activeDirection === "toRu" ? (/[\u0600-\u06FF]/.test(clean) ? "AR" : "EN") : "RU";
           if (sourceText) {
             sourceText.textContent = clean;
             sourceText.setAttribute("dir", detectTextDir(clean));
           }
           if (sourceLangTag) sourceLangTag.textContent = srcCode;
-          if (sourceLangLabel) sourceLangLabel.textContent = `${srcCode} · DETECTED`;
-          updateDirectionChips(srcCode !== "RU");
+          if (sourceLangLabel) sourceLangLabel.textContent = `${dir.sourceLabel} · DETECTED`;
         }
       },
       onOutputTranscript: (chunk) => {
+        // Push-to-talk: keep the recording undisturbed until the user releases.
+        if (currentMode === "translator" && holdActive) return;
         // Model has started responding: stop uploading mic audio until the
         // turn finishes so speaker echo cannot trigger barge-in.
+        holdAwaitingReply = false;
+        clearTimeout(holdReplyTimer);
         assistantTurnActive = true;
         isUserSpeaking = false;
         if (waitingFirstResponse && speechEndedAt) {
@@ -652,7 +799,7 @@ CRITICAL TRANSLATION RULES:
             brainAiText.setAttribute("dir", detectTextDir(clean));
           }
         } else {
-          const tgtCode = detectLangCode(clean);
+          const tgtCode = TRANSLATOR_DIRECTIONS[activeDirection].targetTag;
           if (targetText) {
             targetText.textContent = clean;
             targetText.setAttribute("dir", detectTextDir(clean));
@@ -662,6 +809,9 @@ CRITICAL TRANSLATION RULES:
         }
       },
       onAudioChunk: (base64Pcm) => {
+        if (currentMode === "translator" && holdActive) return;
+        holdAwaitingReply = false;
+        clearTimeout(holdReplyTimer);
         assistantTurnActive = true;
         isUserSpeaking = false;
         if (waitingFirstResponse && speechEndedAt) {
@@ -673,18 +823,25 @@ CRITICAL TRANSLATION RULES:
       },
       onInterrupted: () => {
         assistantTurnActive = false;
+        holdAwaitingReply = false;
+        clearTimeout(holdReplyTimer);
         micResumeAt = Date.now() + 200;
         clearAudioQueue();
       },
       onTurnComplete: () => {
         assistantTurnActive = false;
+        holdAwaitingReply = false;
+        clearTimeout(holdReplyTimer);
         isUserSpeaking = false;
         micResumeAt = Date.now() + 200;
         currentInputBuffer = "";
         currentOutputBuffer = "";
+        if (translatorOrbs && currentMode === "translator" && !holdActive && !isAiSpeaking) {
+          translatorOrbs.setPhase("idle");
+        }
         if (!isAiSpeaking && isListening) {
           setStatus(
-            currentMode === "brain" ? brain.getStatus("listening") : "LISTENING • AR/EN → RU | RU → AR",
+            currentMode === "brain" ? brain.getStatus("listening") : getTranslatorListeningStatus(),
             "LIVE"
           );
         }
@@ -731,10 +888,27 @@ CRITICAL TRANSLATION RULES:
       if (!isListening) return;
       const input = event.inputBuffer.getChannelData(0);
 
+      // Push-to-talk (press & hold on a circle): capture locally only.
+      // Nothing is streamed and the model stays silent until the user
+      // releases; finishTranslatorPress() then replays everything as one turn.
+      if (holdActive) {
+        if (audioContext && window.adamAudioUtils) {
+          let holdSum = 0;
+          for (let i = 0; i < input.length; i++) holdSum += input[i] * input[i];
+          holdChunks.push({
+            b64: window.adamAudioUtils.float32ToPcm16Base64(input, audioContext.sampleRate),
+            rms: Math.sqrt(holdSum / input.length),
+          });
+        }
+        return;
+      }
+
       // Do not stream microphone audio while ADAM is responding or still
       // playing queued audio. Mobile speaker echo would otherwise be detected
       // as user speech (VAD barge-in) and cut the reply off after a few letters.
-      if (assistantTurnActive || isAiSpeaking || Date.now() < micResumeAt) return;
+      // holdAwaitingReply keeps the mic closed while a long hold recording is
+      // being processed by the server.
+      if (assistantTurnActive || isAiSpeaking || holdAwaitingReply || Date.now() < micResumeAt) return;
 
       let sum = 0;
       for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
@@ -787,8 +961,10 @@ CRITICAL TRANSLATION RULES:
     waitingFirstResponse = false;
     assistantTurnActive = false;
     micResumeAt = 0;
+    resetHoldState();
     document.body.classList.remove("is-listening");
     clearAudioQueue();
+    if (translatorOrbs) translatorOrbs.setPhase("idle");
 
     if (liveClient) {
       liveClient.disconnect();
@@ -833,9 +1009,15 @@ CRITICAL TRANSLATION RULES:
   }
 
   if (micToggleBtn) micToggleBtn.addEventListener("click", toggleListening);
-  if (brainOrbWrap) {
-    brainOrbWrap.addEventListener("click", toggleListening);
-    brainOrbWrap.addEventListener("keydown", (e) => {
+  // Brain mode: the blue orb toggles listening. Translator mode: both circles
+  // are direction / push-to-talk buttons owned by translator-orbs.js.
+  if (orbBlue) {
+    orbBlue.addEventListener("click", () => {
+      if (currentMode !== "brain") return;
+      toggleListening();
+    });
+    orbBlue.addEventListener("keydown", (e) => {
+      if (currentMode !== "brain") return;
       if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
         toggleListening();
@@ -856,101 +1038,250 @@ CRITICAL TRANSLATION RULES:
   );
 
   // -------------------------------------------------------------------------
-  // Music-Player Style Circular Radio-Wave Equalizer around Luminous Sphere
+  // Translator Press & Hold (push-to-talk) hooks
+  // Called by translator-orbs.js on pointerdown / release / cancel.
   // -------------------------------------------------------------------------
-  function resizeRadialCanvas() {
-    if (!radialCanvas) return;
+  function clearHoldReplyTimer() {
+    clearTimeout(holdReplyTimer);
+    holdReplyTimer = null;
+  }
+
+  function resetHoldState() {
+    holdActive = false;
+    holdDir = null;
+    holdChunks = [];
+    holdAwaitingReply = false;
+    clearHoldReplyTimer();
+  }
+
+  function beginTranslatorPress(dir) {
+    if (currentMode !== "translator") return;
+    setTranslatorDirection(dir);
+    resetHoldState();
+    holdActive = true;
+    holdDir = activeDirection;
+    holdChunks = [];
+    isUserSpeaking = false;
+    assistantTurnActive = false;
+    clearAudioQueue();
+    setStatus(
+      activeDirection === "toEn" ? "HOLD • SPEAK RUSSIAN → ENGLISH" : "HOLD • SPEAK ARABIC/ENGLISH → RUSSIAN",
+      "RECORDING"
+    );
+    if (!isListening) startSession({ isAutoBoot: false });
+  }
+
+  function finishTranslatorPress(dir, wasHold) {
+    const chunks = holdChunks;
+    holdActive = false;
+    holdChunks = [];
+    holdDir = null;
+
+    if (!wasHold) {
+      // Single click → continuous live translation in this circle's direction.
+      setTranslatorDirection(dir);
+      setStatus(isListening ? getTranslatorListeningStatus() : "CONNECTING...", isListening ? "LIVE" : "CONNECTING");
+      // Keep the few milliseconds captured during click detection.
+      if (chunks.length >= 2) sendChunksWhenReady(chunks, false);
+      return;
+    }
+
+    // Press & hold → the whole buffered utterance is translated in ONE turn.
+    const payload = buildHoldPayload(chunks);
+    if (!payload.speechDetected && payload.audio.length < 30) {
+      showToast("No speech detected — hold, speak, then release.");
+      if (translatorOrbs) translatorOrbs.setPhase("idle");
+      setStatus(isListening ? getTranslatorListeningStatus() : "STANDBY", isListening ? "LIVE" : "STANDBY");
+      return;
+    }
+    if (translatorOrbs) translatorOrbs.setPhase("translating");
+    setStatus("TRANSLATING…", "PROCESSING");
+    sendChunksWhenReady(payload.audio, true);
+  }
+
+  function cancelTranslatorPress() {
+    resetHoldState();
+    if (translatorOrbs) translatorOrbs.setPhase("idle");
+    if (currentMode === "translator" && isListening) {
+      setStatus(getTranslatorListeningStatus(), "LIVE");
+    }
+  }
+
+  // Drops leading silence and caps every silent gap between phrases at
+  // MAX_GAP_CHUNKS (~210 ms) so server VAD never splits a long hold recording
+  // into several turns. Falls back to the full buffer if no speech was detected.
+  function buildHoldPayload(chunks) {
+    const out = [];
+    let silentRun = 0;
+    let speechDetected = false;
+    for (const chunk of chunks) {
+      if (chunk.rms >= SPEECH_RMS_THRESHOLD) {
+        speechDetected = true;
+        silentRun = 0;
+        out.push(chunk.b64);
+      } else if (speechDetected) {
+        silentRun += 1;
+        if (silentRun <= MAX_GAP_CHUNKS) out.push(chunk.b64);
+      }
+    }
+    if (!speechDetected) return { audio: chunks.map((c) => c.b64), speechDetected: false };
+    return { audio: out, speechDetected: true };
+  }
+
+  // Replays buffered PCM chunks. If the Live session is still connecting,
+  // waits briefly for setupComplete so the first hold right after a mode
+  // switch is not lost. endTurn=true appends audioStreamEnd to force the
+  // server to finalize the turn and translate everything at once.
+  function sendChunksWhenReady(chunks, endTurn) {
+    const trySend = () => {
+      if (!liveClient || !liveClient.isReady) return false;
+      if (holdActive) return true; // a new hold started meanwhile: drop payload
+      for (const b64 of chunks) liveClient.sendAudioChunk(b64);
+      if (endTurn) {
+        holdAwaitingReply = true;
+        clearHoldReplyTimer();
+        const waitMs = Math.max(12000, Math.min(120000, chunks.length * 25));
+        holdReplyTimer = setTimeout(() => {
+          holdAwaitingReply = false;
+          if (translatorOrbs && currentMode === "translator" && !isAiSpeaking) {
+            translatorOrbs.setPhase("idle");
+          }
+        }, waitMs);
+        liveClient.sendAudioStreamEnd();
+      }
+      return true;
+    };
+
+    if (trySend()) return;
+    const deadline = Date.now() + 8000;
+    const timer = setInterval(() => {
+      if (trySend() || Date.now() > deadline) {
+        clearInterval(timer);
+        if (Date.now() > deadline) {
+          holdAwaitingReply = false;
+          clearHoldReplyTimer();
+          if (translatorOrbs) translatorOrbs.setPhase("idle");
+          setStatus(isListening ? getTranslatorListeningStatus() : "STANDBY", "STANDBY");
+        }
+      }
+    }, 150);
+  }
+
+  // -------------------------------------------------------------------------
+  // Music-Player Style Circular Radio-Wave Equalizers around Both Spheres
+  // Only the active circle reacts to the mic; the idle one keeps a calm ripple.
+  // -------------------------------------------------------------------------
+  function resizeRadialCanvases() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const rect = radialCanvas.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-    radialCanvas.width = Math.round(rect.width * dpr);
-    radialCanvas.height = Math.round(rect.height * dpr);
-    radialCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    radialOrbs.forEach((orb) => {
+      if (!orb.canvas || !orb.ctx) return;
+      const rect = orb.canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      orb.canvas.width = Math.round(rect.width * dpr);
+      orb.canvas.height = Math.round(rect.height * dpr);
+      orb.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    });
+  }
+
+  function rgba(rgb, alpha) {
+    return `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha})`;
+  }
+
+  function drawOrbWaves(orb, isActive) {
+    if (!orb.canvas || !orb.ctx) return;
+    const width = orb.canvas.getBoundingClientRect().width;
+    const height = orb.canvas.getBoundingClientRect().height;
+    if (!width || !height) return; // hidden canvas (e.g. red orb in Brain mode)
+
+    const ctx = orb.ctx;
+    ctx.clearRect(0, 0, width, height);
+
+    const cx = width / 2;
+    const cy = height / 2;
+    const baseRadius = Math.min(width, height) * 0.235;
+    const maxBarLen = Math.min(width, height) * 0.215;
+
+    let hasLiveMic = false;
+    if (isActive && analyserNode && freqData && isListening && !isAiSpeaking) {
+      analyserNode.getByteFrequencyData(freqData);
+      hasLiveMic = true;
+    }
+    const speaking = isActive && isAiSpeaking;
+
+    orb.phase += speaking ? 0.14 : hasLiveMic ? 0.055 : 0.022;
+
+    for (let i = 0; i < BAR_COUNT; i++) {
+      const angle = (i / BAR_COUNT) * Math.PI * 2 - Math.PI / 2;
+
+      let target = 0.08 + 0.05 * Math.sin(orb.phase + i * 0.45);
+      if (speaking) {
+        // Smooth vibrant music-player spectrum ripple when ADAM speaks
+        const harmonic =
+          Math.abs(Math.sin(orb.phase * 1.4 + i * 0.28)) * 0.55 +
+          Math.abs(Math.cos(orb.phase * 0.9 - i * 0.42)) * 0.35;
+        target = 0.18 + harmonic * 0.72;
+      } else if (hasLiveMic) {
+        // Mirror real mic frequency bins symmetrically around the orb
+        const half = BAR_COUNT / 2;
+        const mirrorIdx = i < half ? i : BAR_COUNT - 1 - i;
+        const bin = Math.min(
+          freqData.length - 1,
+          Math.floor((mirrorIdx / half) * (freqData.length * 0.65))
+        );
+        const norm = freqData[bin] / 255;
+        target = 0.09 + Math.pow(norm, 1.15) * 0.92;
+      }
+
+      orb.bars[i] += (target - orb.bars[i]) * (speaking || hasLiveMic ? 0.28 : 0.1);
+      const barLen = 6 + orb.bars[i] * maxBarLen;
+
+      const innerX = cx + Math.cos(angle) * baseRadius;
+      const innerY = cy + Math.sin(angle) * baseRadius;
+      const outerX = cx + Math.cos(angle) * (baseRadius + barLen);
+      const outerY = cy + Math.sin(angle) * (baseRadius + barLen);
+
+      ctx.beginPath();
+      ctx.moveTo(innerX, innerY);
+      ctx.lineTo(outerX, outerY);
+      ctx.lineWidth = Math.max(2, width * 0.0068);
+      ctx.lineCap = "round";
+
+      const alpha = 0.38 + orb.bars[i] * 0.62;
+      if (speaking) {
+        ctx.strokeStyle = i % 2 === 0 ? rgba(orb.palette.speakA, alpha) : rgba(orb.palette.speakB, alpha);
+      } else if (hasLiveMic) {
+        ctx.strokeStyle = i % 3 === 0 ? rgba(orb.palette.liveA, alpha) : rgba(orb.palette.liveB, alpha);
+      } else {
+        ctx.strokeStyle = rgba(orb.palette.idle, alpha * 0.7);
+      }
+
+      ctx.stroke();
+    }
   }
 
   function renderRadialWaves() {
-    if (!radialCanvas || !radialCtx) return;
-    const width = radialCanvas.getBoundingClientRect().width;
-    const height = radialCanvas.getBoundingClientRect().height;
-
-    if (width > 0 && height > 0) {
-      radialCtx.clearRect(0, 0, width, height);
-
-      const cx = width / 2;
-      const cy = height / 2;
-      const baseRadius = Math.min(width, height) * 0.235;
-      const maxBarLen = Math.min(width, height) * 0.215;
-
-      let hasLiveMic = false;
-      if (analyserNode && freqData && isListening && !isAiSpeaking) {
-        analyserNode.getByteFrequencyData(freqData);
-        hasLiveMic = true;
-      }
-
-      wavePhase += isAiSpeaking ? 0.14 : isListening ? 0.055 : 0.022;
-
-      for (let i = 0; i < BAR_COUNT; i++) {
-        const angle = (i / BAR_COUNT) * Math.PI * 2 - Math.PI / 2;
-
-        let target = 0.08 + 0.05 * Math.sin(wavePhase + i * 0.45);
-        if (isAiSpeaking) {
-          // Smooth vibrant music-player spectrum ripple when ADAM speaks
-          const harmonic =
-            Math.abs(Math.sin(wavePhase * 1.4 + i * 0.28)) * 0.55 +
-            Math.abs(Math.cos(wavePhase * 0.9 - i * 0.42)) * 0.35;
-          target = 0.18 + harmonic * 0.72;
-        } else if (hasLiveMic) {
-          // Mirror real mic frequency bins symmetrically around the orb
-          const half = BAR_COUNT / 2;
-          const mirrorIdx = i < half ? i : BAR_COUNT - 1 - i;
-          const bin = Math.min(
-            freqData.length - 1,
-            Math.floor((mirrorIdx / half) * (freqData.length * 0.65))
-          );
-          const norm = freqData[bin] / 255;
-          target = 0.09 + Math.pow(norm, 1.15) * 0.92;
-        }
-
-        smoothedBars[i] += (target - smoothedBars[i]) * (isAiSpeaking || hasLiveMic ? 0.28 : 0.1);
-        const barLen = 6 + smoothedBars[i] * maxBarLen;
-
-        const innerX = cx + Math.cos(angle) * baseRadius;
-        const innerY = cy + Math.sin(angle) * baseRadius;
-        const outerX = cx + Math.cos(angle) * (baseRadius + barLen);
-        const outerY = cy + Math.sin(angle) * (baseRadius + barLen);
-
-        radialCtx.beginPath();
-        radialCtx.moveTo(innerX, innerY);
-        radialCtx.lineTo(outerX, outerY);
-        radialCtx.lineWidth = Math.max(2, width * 0.0068);
-        radialCtx.lineCap = "round";
-
-        const alpha = 0.38 + smoothedBars[i] * 0.62;
-        if (isAiSpeaking) {
-          radialCtx.strokeStyle =
-            i % 2 === 0
-              ? `rgba(125, 211, 252, ${alpha})`
-              : `rgba(52, 211, 153, ${alpha})`;
-        } else if (isListening) {
-          radialCtx.strokeStyle =
-            i % 3 === 0
-              ? `rgba(52, 211, 153, ${alpha})`
-              : `rgba(56, 189, 248, ${alpha})`;
-        } else {
-          radialCtx.strokeStyle = `rgba(56, 189, 248, ${alpha * 0.7})`;
-        }
-
-        radialCtx.stroke();
-      }
-    }
-
+    const activeDirNow = currentMode === "translator" ? activeDirection : "toRu";
+    radialOrbs.forEach((orb) => drawOrbWaves(orb, orb.dir === activeDirNow));
     requestAnimationFrame(renderRadialWaves);
   }
 
-  window.addEventListener("resize", resizeRadialCanvas);
+  // Wire the blue/red circles to the hooks above (translator-orbs.js).
+  translatorOrbs = window.ADAMTranslatorOrbs || null;
+  if (translatorOrbs) {
+    translatorOrbs.init({
+      onPressStart: beginTranslatorPress,
+      onRelease: finishTranslatorPress,
+      onCancel: cancelTranslatorPress,
+    });
+    translatorOrbs.setDirection(activeDirection);
+    translatorOrbs.setPhase("idle");
+  }
+  updateTranslatorDirectionUI({ resetText: false });
+
+  window.addEventListener("resize", resizeRadialCanvases);
   window.addEventListener("beforeunload", () => stopSession(true));
   loadSettings();
-  resizeRadialCanvas();
+  resizeRadialCanvases();
   renderRadialWaves();
 
   document.addEventListener("keydown", (e) => {

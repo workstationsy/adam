@@ -4,7 +4,9 @@ Zero-build static Progressive Web App (PWA) for desktop and mobile.
 
 ## Current Active Languages
 - **Allowed speech in all modes:** Arabic (`AR`), English (`EN`), Russian (`RU`) only.
-- **Live Translator:** `AR / EN → RU` and `RU → AR` (idiomatic, never literal).
+- **Live Translator:** `AR / EN → RU` (blue circle) and `RU → EN` (red circle) — idiomatic, never literal.
+  - **Blue circle:** click once = continuous live translation Arabic/English → Russian; press & hold = speak, then release to translate everything you said.
+  - **Red circle:** click once = continuous live translation Russian → English; press & hold = speak, then release to translate everything you said.
 - Other languages (German, Korean, etc.) are explicitly rejected.
 - **Fresh Boot:** each open clears caches, app state, and old service workers (API key is preserved).
 
@@ -12,6 +14,7 @@ Zero-build static Progressive Web App (PWA) for desktop and mobile.
 - `index.html` — Responsive Hub-and-Spoke (Desktop) & Translator (Mobile) UI
 - `styles.css` — Dark futuristic cyan/emerald holographic design
 - `app.js` — Audio capture, Smart Turn-Taking (VAD), 24 kHz PCM playback, waveform, UI state
+- `translator-orbs.js` — Translator-mode buttons (blue/red circles): single click = live, press & hold = push-to-talk
 - `gemini-live.js` — Gemini Live API WebSocket client (`BidiGenerateContent`)
 - `manifest.json` & `assets/icon.svg` — Installable PWA metadata & icon
 - `sw.js` — Service Worker for app-shell caching
@@ -20,7 +23,7 @@ Zero-build static Progressive Web App (PWA) for desktop and mobile.
 1. Open `index.html` in Chrome or Edge.
 2. Click the **Settings (⚙️)** icon.
 3. Paste your free API key from [Google AI Studio](https://aistudio.google.com/apikey) (stored locally in `localStorage` only).
-4. Click the **Mic** button and speak in Arabic, English, or Russian. Arabic/English translates to Russian, and Russian translates to Arabic.
+4. Click the **Mic** button / orb and speak in Arabic, English, or Russian. Say «الوضع الروسي» to open the Translator: blue circle translates Arabic/English → Russian, red circle translates Russian → English (click = live, hold = translate on release).
 
 ## Deploy Over HTTPS for Mobile Phone
 Mobile browsers require **HTTPS** for live microphone access and PWA installation.

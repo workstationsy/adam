@@ -286,6 +286,37 @@
       return true;
     }
 
+    // Appends a silent context turn without triggering a model response.
+    // Used by Translator mode to switch the active direction (blue/red orb)
+    // without reconnecting the Live session.
+    sendContext(text) {
+      if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.isReady) {
+        return false;
+      }
+      this._send({
+        clientContent: {
+          turns: [{ role: "user", parts: [{ text }] }],
+          turnComplete: false,
+        },
+      });
+      return true;
+    }
+
+    // Forces the server to finalize the current user turn right now.
+    // Only valid while automatic activity detection is enabled (it is).
+    // Used by press-and-hold push-to-talk after replaying buffered audio.
+    sendAudioStreamEnd() {
+      if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.isReady) {
+        return false;
+      }
+      this._send({
+        realtimeInput: {
+          audioStreamEnd: true,
+        },
+      });
+      return true;
+    }
+
     sendToolResponse(functionResponses) {
       if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.isReady) {
         return false;

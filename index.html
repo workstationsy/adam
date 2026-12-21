@@ -14,14 +14,15 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./assets/icon.svg" />
   <link rel="apple-touch-icon" href="./assets/icon.svg" />
-  <script src="./fresh-boot.js?v=13"></script>
-  <link rel="stylesheet" href="./styles.css?v=13" />
-  <script src="./gemini-live.js?v=13" defer></script>
-  <script src="./usage-tracker.js?v=13" defer></script>
-  <script src="./brain.js?v=13" defer></script>
-  <script src="./audio-unlock.js?v=13" defer></script>
-  <script src="./session-guard.js?v=13" defer></script>
-  <script src="./app.js?v=13" defer></script>
+  <script src="./fresh-boot.js?v=14"></script>
+  <link rel="stylesheet" href="./styles.css?v=14" />
+  <script src="./gemini-live.js?v=14" defer></script>
+  <script src="./usage-tracker.js?v=14" defer></script>
+  <script src="./brain.js?v=14" defer></script>
+  <script src="./audio-unlock.js?v=14" defer></script>
+  <script src="./session-guard.js?v=14" defer></script>
+  <script src="./translator-orbs.js?v=14" defer></script>
+  <script src="./app.js?v=14" defer></script>
 </head>
 <body class="mode-brain">
   <!-- Ambient Background Layers -->
@@ -58,14 +59,40 @@
 
     <!-- Primary Brain Focus Stage (Default on Load) -->
     <main class="brain-stage" id="brainStage" aria-label="ADAM Central Brain">
-      <div class="orb-visualizer" id="brainOrbWrap" role="button" tabindex="0" aria-label="Toggle ADAM Listening">
-        <!-- Music-Player Style Circular Radio Waves Canvas -->
-        <canvas id="radialWaveCanvas" width="460" height="460" aria-hidden="true"></canvas>
-        <!-- Pure Luminous Nucleus Sphere (No Orbits) -->
-        <div class="nucleus-halo" aria-hidden="true"></div>
-        <div class="nucleus-sphere" aria-hidden="true">
-          <div class="nucleus-inner"></div>
-          <div class="nucleus-hot"></div>
+      <!-- Orb Cluster:
+           • Brain mode: only the blue orb is shown (tap = listen/pause).
+           • Translator mode: blue (AR/EN → RU) + red (RU → EN) circles become
+             real buttons. One click = live translation in that direction;
+             press & hold = push-to-talk, translated when you release. -->
+      <div class="orb-cluster" id="orbCluster">
+        <div class="orb-unit orb-blue is-active" id="orbBlue" role="button" tabindex="0" aria-pressed="true" aria-label="Blue circle: Arabic or English to Russian">
+          <div class="orb-visualizer" id="brainOrbWrap">
+            <!-- Music-Player Style Circular Radio Waves Canvas -->
+            <canvas id="radialWaveCanvas" width="460" height="460" aria-hidden="true"></canvas>
+            <!-- Pure Luminous Nucleus Sphere (No Orbits) -->
+            <div class="nucleus-halo" aria-hidden="true"></div>
+            <div class="nucleus-sphere" aria-hidden="true">
+              <div class="nucleus-inner"></div>
+              <div class="nucleus-hot"></div>
+            </div>
+            <div class="hold-ring" aria-hidden="true"></div>
+            <span class="orb-hold-badge" id="orbBlueBadge" hidden></span>
+          </div>
+          <span class="orb-label" id="orbBlueLabel">AR / EN → RU</span>
+        </div>
+
+        <div class="orb-unit orb-red" id="orbRed" role="button" tabindex="0" aria-pressed="false" aria-label="Red circle: Russian to English">
+          <div class="orb-visualizer">
+            <canvas id="radialWaveCanvasRed" width="460" height="460" aria-hidden="true"></canvas>
+            <div class="nucleus-halo" aria-hidden="true"></div>
+            <div class="nucleus-sphere" aria-hidden="true">
+              <div class="nucleus-inner"></div>
+              <div class="nucleus-hot"></div>
+            </div>
+            <div class="hold-ring" aria-hidden="true"></div>
+            <span class="orb-hold-badge" id="orbRedBadge" hidden></span>
+          </div>
+          <span class="orb-label" id="orbRedLabel">RU → EN</span>
         </div>
       </div>
 
@@ -83,18 +110,19 @@
 
       <!-- Translator Card (shown cleanly only when switching to Translator Mode) -->
       <section class="translation-card translator-overlay" id="translatorCard" aria-label="Live Voice Translator">
-        <!-- Future expansion: add more language pairs here (e.g., AR, DE -> RU) -->
+        <!-- Direction chips mirror the two orbs: blue = AR/EN → RU, red = RU → EN -->
         <div class="direction-bar">
-          <span class="dir-chip active">AR / EN → RU</span>
-          <span class="dir-chip">RU → AR</span>
+          <span class="dir-chip active" data-dir="toRu" id="dirChipToRu">AR / EN → RU</span>
+          <span class="dir-chip" data-dir="toEn" id="dirChipToEn">RU → EN</span>
+          <button class="back-brain-btn" id="backToBrainBtn" type="button">Back to Brain</button>
         </div>
 
         <div class="phrase-block">
           <div class="phrase-label">
-            <span id="sourceLangLabel">EN · DETECTED</span>
-            <span class="lang-tag" id="sourceLangTag">EN</span>
+            <span id="sourceLangLabel">AR / EN · DETECTED</span>
+            <span class="lang-tag" id="sourceLangTag">AR/EN</span>
           </div>
-          <p class="phrase-text source" id="sourceText">Speak naturally in Arabic, English, or Russian...</p>
+          <p class="phrase-text source" id="sourceText">Tap the blue circle to go live, or hold it while you speak Arabic or English…</p>
         </div>
 
         <div class="phrase-divider" aria-hidden="true"></div>
@@ -129,7 +157,7 @@
           <span class="agent-row-dot live"></span>
           <span class="agent-row-info">
             <strong>Live Translator</strong>
-            <small>READY • AR / EN → RU | RU → AR</small>
+            <small>READY • BLUE AR / EN → RU | RED RU → EN</small>
           </span>
         </button>
         <button class="agent-row" data-agent="research" type="button">
@@ -178,7 +206,7 @@
             <button class="agent-chip active" data-agent="brain" type="button">ADAM Brain</button>
             <button class="agent-chip" data-agent="translator" type="button">Live Translator</button>
           </div>
-          <small>Voice: say "الوضع الروسي" / "Russian mode" / "русский режим" to translate, "terminate" to return. Allowed languages: Arabic, English, Russian only.</small>
+          <small>Voice: say "الوضع الروسي" / "Russian mode" / "русский режим" to translate, "terminate" to return. Blue circle: Arabic/English → Russian. Red circle: Russian → English. One click = live, press &amp; hold = translate on release. Allowed languages: Arabic, English, Russian only.</small>
         </div>
         <label class="field">
           <span>Google AI Studio API Key</span>
