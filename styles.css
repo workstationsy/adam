@@ -101,6 +101,20 @@ body {
   color: var(--text-primary);
 }
 
+.brand-trigger {
+  background: none;
+  border: none;
+  padding: 6px 4px;
+  cursor: pointer;
+  border-radius: 8px;
+  transition: opacity 0.2s ease, text-shadow 0.2s ease;
+}
+
+.brand-trigger:hover {
+  opacity: 0.92;
+  text-shadow: 0 0 14px rgba(56, 189, 248, 0.55);
+}
+
 .brand-light {
   font-weight: 400;
   color: var(--cyan-bright);
@@ -641,6 +655,30 @@ body.is-listening .mic-btn {
 .field small {
   font-size: 0.74rem;
   color: var(--text-muted);
+}
+
+.agents-inline {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.agent-chip {
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(56, 189, 248, 0.24);
+  background: rgba(6, 15, 28, 0.72);
+  color: var(--text-secondary);
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.2s ease, color 0.2s ease, background 0.2s ease;
+}
+
+.agent-chip.active {
+  border-color: var(--emerald);
+  background: rgba(6, 36, 34, 0.65);
+  color: #a7f3d0;
 }
 
 .btn-primary {

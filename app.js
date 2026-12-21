@@ -96,6 +96,8 @@ CRITICAL TRANSLATION RULES:
   const systemStatusEl = document.querySelector(".telemetry strong.ok");
   const latencyValueEl = document.getElementById("latencyValue");
   const statusTextEl = document.getElementById("statusText");
+  const brandSettingsBtn = document.getElementById("brandSettingsBtn");
+  const brandNameText = document.getElementById("brandNameText");
   const brainOrbWrap = document.getElementById("brainOrbWrap");
   const micToggleBtn = document.getElementById("micToggleBtn");
 
@@ -226,6 +228,13 @@ CRITICAL TRANSLATION RULES:
     agentButtons.forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.agent === mode);
     });
+
+    if (brandNameText) {
+      brandNameText.innerHTML =
+        mode === "translator"
+          ? 'LIVE <span class="brand-light">TRANSLATOR</span>'
+          : 'ADAM <span class="brand-light">BRAIN</span>';
+    }
 
     if (mode === "translator") {
       showToast("Live Translator Mode (EN ↔ RU)");
@@ -373,6 +382,7 @@ CRITICAL TRANSLATION RULES:
     }
   }
 
+  if (brandSettingsBtn) brandSettingsBtn.addEventListener("click", openSettings);
   if (openSettingsTop) openSettingsTop.addEventListener("click", openSettings);
   if (openSettingsBtn) openSettingsBtn.addEventListener("click", openSettings);
   if (closeSettingsBtn) closeSettingsBtn.addEventListener("click", closeSettings);
@@ -412,6 +422,7 @@ CRITICAL TRANSLATION RULES:
       if (id === "brain" || id === "translator") {
         setMode(id);
         closeAgents();
+        closeSettings();
       } else {
         showToast(AGENT_MESSAGES[id] || "Agent module coming soon.");
       }
@@ -427,9 +438,9 @@ CRITICAL TRANSLATION RULES:
     const settings = getSettings();
 
     if (!settings.apiKey) {
-      setStatus("ADD API KEY IN SETTINGS", "STANDBY");
+      setStatus("TAP NAME TOP-LEFT FOR API KEY", "STANDBY");
       if (brainAiText) {
-        brainAiText.textContent = "Open Settings (⚙️) to connect your Gemini API key.";
+        brainAiText.textContent = "Tap ADAM BRAIN (top-left) to enter your Gemini API key.";
         brainAiText.setAttribute("dir", "ltr");
       }
       return;
@@ -756,7 +767,7 @@ CRITICAL TRANSLATION RULES:
     (e) => {
       if (!awaitingUserUnlock || isListening) return;
       if (e.target.closest("#settingsModal") || e.target.closest("#agentsModal")) return;
-      if (e.target.closest("#openSettingsBtn") || e.target.closest("#openSettingsTop")) return;
+      if (e.target.closest("#brandSettingsBtn") || e.target.closest("#openSettingsBtn") || e.target.closest("#openSettingsTop")) return;
       startSession({ isAutoBoot: false });
     },
     { passive: true }
