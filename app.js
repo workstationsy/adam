@@ -43,6 +43,7 @@ CRITICAL TRANSLATION RULES:
 - NEVER translate literally word-for-word.
 - Capture true meaning, tone, and equivalent idioms (e.g. "Break a leg!" -> "Ни пуха, ни пера!").
 - Speak ONLY the final natural translation. No explanations, notes, or fillers.
+- Respond instantly without delay: this is real-time voice interpretation (low latency).
 `.trim();
 
   // Gemini Live Function Calling tools for voice-controlled mode switching
@@ -428,6 +429,8 @@ CRITICAL TRANSLATION RULES:
       return;
     }
 
+    window.ADAMUsage.recordSessionStart();
+
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       setStatus("HTTPS REQUIRED FOR MIC", "OFFLINE");
       if (brainAiText) {
@@ -490,6 +493,7 @@ CRITICAL TRANSLATION RULES:
       silenceDurationMs: settings.pauseMs,
       systemInstruction,
       tools,
+      thinkingBudget: currentMode === "translator" ? 0 : null,
       onSetupComplete: () => {
         setStatus(
           isBrain ? brain.getStatus("listening") : "LISTENING • EN ↔ RU",
@@ -712,6 +716,7 @@ CRITICAL TRANSLATION RULES:
   }
 
   function stopSession(silent = false) {
+    window.ADAMUsage.recordSessionEnd();
     isListening = false;
     isUserSpeaking = false;
     waitingFirstResponse = false;

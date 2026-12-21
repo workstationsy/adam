@@ -18,6 +18,8 @@
       this.tools = Array.isArray(options.tools) ? options.tools : null;
       this.silenceDurationMs = Number(options.silenceDurationMs) || 550;
       this.voiceName = options.voiceName || "Aoede";
+      this.thinkingBudget = Number.isFinite(Number(options.thinkingBudget)) ? Number(options.thinkingBudget) : null;
+      this.supportsThinking = this._detectThinkingSupport();
 
       // Callbacks
       this.onOpen = options.onOpen || (() => {});
@@ -34,6 +36,19 @@
       this.ws = null;
       this.isReady = false;
       this._manualClose = false;
+
+      // Flag to only attempt one thinking-config retry fallback
+      this._thinkingRetryAttempted = false;
+    }
+
+    // Only models known to accept thinkingConfig in setup will receive it.
+    _detectThinkingSupport() {
+      const lowered = this.model.toLowerCase();
+      return (
+        lowered.includes("gemini-2.5") ||
+        lowered.includes("gemini-2.6") ||
+        lowered.includes("gemini-live-1")
+      );
     }
 
     connect() {
@@ -68,18 +83,18 @@
                   },
                 },
               },
-            },
-            inputAudioTranscription: {},
-            outputAudioTranscription: {},
-            realtimeInputConfig: {
-              // High-sensitivity VAD + immediate barge-in for near-instant replies.
-              automaticActivityDetection: {
-                silenceDurationMs: this.silenceDurationMs,
-                prefixPaddingMs: 120,
-                startOfSpeechSensitivity: "START_SENSITIVITY_HIGH",
-                endOfSpeechSensitivity: "END_SENSITIVITY_HIGH",
+              inputAudioTranscription: {},
+              outputAudioTranscription: {},
+              realtimeInputConfig: {
+                // High-sensitivity VAD + immediate barge-in for near-instant replies.
+                automaticActivityDetection: {
+                  silenceDurationMs: this.silenceDurationMs,
+                  prefixPaddingMs: 120,
+                  startOfSpeechSensitivity: "START_SENSITIVITY_HIGH",
+                  endOfSpeechSensitivity: "END_SENSITIVITY_HIGH",
+                },
+                activityHandling: "START_OF_ACTIVITY_INTERRUPTS",
               },
-              activityHandling: "START_OF_ACTIVITY_INTERRUPTS",
             },
           },
         };
@@ -92,6 +107,14 @@
 
         if (this.tools && this.tools.length > 0) {
           setupPayload.setup.tools = this.tools;
+        }
+
+        // Add thinking config only if supported and specified.
+        // thinkingBudget: 0 disables background reasoning for lowest latency.
+        if (this.thinkingBudget !== null && this.supportsThinking && !this._thinkingRetryAttempted) {
+          setupPayload.setup.generationConfig.thinkingConfig = {
+            thinkingBudget: this.thinkingBudget,
+          };
         }
 
         this._send(setupPayload);
@@ -114,7 +137,7 @@
         this.onError(
           new Error("WebSocket connection error. Check your API key and model name.")
         );
-      });
+      );
 
       this.ws.addEventListener("close", (event) => {
         console.warn("[ADAM GeminiLive] Closed:", event.code, event.reason);
@@ -129,6 +152,22 @@
 
     _handleServerMessage(msg) {
       if (msg.error) {
+        // Thinking-config fallback: if thinking config caused the setup to fail,
+        // reconnect once without thinking config and do not reject the connection.
+        if (
+          msg.error &&
+          !this.isReady &&
+          this.thinkingBudget !== null &&
+          !this._thinkingRetryAttempted
+        ) {
+          console.warn(
+            "[ADAM GeminiLive] Setup error with thinking config, retrying without thinking budget:",
+            msg.error.message || msg.error
+          );
+          this._thinkingRetryAttempted = true;
+          this._reconnectWithoutThinking();
+          return;
+        }
         this.onError(
           new Error(msg.error.message || "Gemini Live API returned an error.")
         );
@@ -138,6 +177,17 @@
       if (msg.setupComplete) {
         this.isReady = true;
         this.onSetupComplete();
+        return;
+      }
+
+      // Handle usage metadata if present in serverContent or top-level
+      if (msg.usageMetadata) {
+        this.onUsageMetadata(msg.usageMetadata);
+        return;
+      }
+      
+      if (msg.serverContent && msg.serverContent.usageMetadata) {
+        this.onUsageMetadata(msg.serverContent.usageMetadata);
         return;
       }
 
@@ -181,6 +231,23 @@
       if (content.turnComplete) {
         this.onTurnComplete();
       }
+    }
+
+    // Forward usageMetadata received from server to global usage tracker
+    onUsageMetadata(metadata) {
+      if (window.ADAMUsage && typeof window.ADAMUsage.recordUsageMetadata === "function") {
+        window.ADAMUsage.recordUsageMetadata(metadata);
+      }
+    }
+
+    // Reconnect once without thinking config after a thinking-config setup error
+    _reconnectWithoutThinking() {
+      if (!this.ws) return;
+      try {
+        this.ws.close(1000, "Retry without thinking budget");
+      } catch (_) {}
+      this.ws = null;
+      this.connect();
     }
 
     sendAudioChunk(base64Pcm16) {
@@ -234,7 +301,7 @@
       this.isReady = false;
       if (this.ws) {
         try {
-          this.ws.close(1000, "User stopped session");
+            this.ws.close(1000, "User stopped session");
         } catch (_) {
           // ignore close errors
         }

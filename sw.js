@@ -4,7 +4,7 @@
    to cached assets only when offline. Live WebSocket traffic is untouched.
    ========================================================================== */
 
-const CACHE_NAME = "adam-pwa-v7";
+const CACHE_NAME = "adam-pwa-v8";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -12,6 +12,7 @@ const APP_SHELL = [
   "./brain.js",
   "./app.js",
   "./gemini-live.js",
+  "./usage-tracker.js",
   "./manifest.json",
   "./assets/icon.svg",
 ];

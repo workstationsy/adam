@@ -13,6 +13,7 @@
   <link rel="apple-touch-icon" href="./assets/icon.svg" />
   <link rel="stylesheet" href="./styles.css" />
   <script src="./gemini-live.js" defer></script>
+  <script src="./usage-tracker.js" defer></script>
   <script src="./brain.js" defer></script>
   <script src="./app.js" defer></script>
 </head>
@@ -184,6 +185,36 @@
           <input type="range" id="pauseSlider" min="300" max="2400" step="50" value="550" />
           <small>Waits <strong id="pauseValue">550</strong> ms of silence before finalizing a turn.</small>
         </label>
+        <div class="usage-panel">
+          <div class="field">
+            <span>Daily Audio Minutes</span>
+            <div class="usage-progress">
+              <div class="usage-progress-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" style="width: 0%"></div>
+            </div>
+            <div class="usage-info">
+              <strong id="dailyMinutesUsed">0</strong> min of <strong id="dailyMinutesLimit">30</strong> min
+            </div>
+          </div>
+          <div class="field">
+            <span>Daily Tokens Used</span>
+            <div class="usage-progress">
+              <div class="usage-progress-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" style="width: 0%"></div>
+            </div>
+            <div class="usage-info">
+              <strong id="dailyTokensUsed">0</strong> of <strong id="dailyTokensLimit">250K</strong>
+            </div>
+          </div>
+          <div class="field">
+            <span>Sessions Today</span>
+            <strong id="dailySessionsUsed">0</strong> of <strong id="dailySessionsLimit">100</strong>
+          </div>
+          <div class="usage-actions">
+            <button id="resetUsageBtn" class="btn-primary" style="width:100%;margin-top:8px;">Reset Usage Counter</button>
+            <p class="usage-link" style="margin-top:8px;font-size:0.78rem;color:var(--cyan);text-align:center;">
+              <a href="https://aistudio.google.com/usage" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;">View Google AI Studio Usage</a>
+            </p>
+          </div>
+        </div>
       </div>
       <div class="modal-footer">
         <button class="btn-primary" id="saveSettingsBtn" type="button">Save Settings</button>

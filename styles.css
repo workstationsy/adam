@@ -790,3 +790,90 @@ body.is-listening .mic-btn {
     height: 126px;
   }
 }
+
+/* ==========================================================================
+   Usage Tracker Panel (Settings Modal)
+   ========================================================================== */
+.usage-panel {
+  margin-top: 16px;
+  padding: 16px;
+  background: rgba(6, 15, 28, 0.72);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 440px;
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+}
+
+.usage-panel .field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.usage-panel .usage-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.usage-panel .usage-progress-bar {
+  flex: 1;
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(56, 189, 248, 0.15);
+  transition: width 0.3s ease;
+}
+
+.usage-panel .usage-progress-bar[aria-valuenow] {
+  background: var(--cyan);
+}
+
+.usage-panel .usage-progress-bar.over-limit {
+  background: #fb923c;
+}
+
+.usage-panel .usage-info {
+  display: flex;
+  justify-content: space-between;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.usage-panel .usage-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.usage-panel .btn-primary {
+  width: 100%;
+  padding: 10px;
+  border-radius: 6px;
+  background: linear-gradient(135deg, #0ea5e9, #0284c7);
+  color: #fff;
+  font-weight: 600;
+  border: none;
+  cursor: pointer;
+  transition: background 0.2s;
+}
+
+.usage-panel .btn-primary:hover {
+  background: linear-gradient(135deg, #0284c7, #0ea5e9);
+}
+
+.usage-panel .usage-link {
+  text-align: center;
+  margin-top: 8px;
+  font-size: 0.78rem;
+  color: var(--cyan);
+}
+
+.usage-panel .usage-link a {
+  color: inherit;
+  text-decoration: underline;
+}
