@@ -82,7 +82,7 @@ CRITICAL TRANSLATION RULES:
 
   // Backup instant transcript triggers (works even before toolCall returns)
   const ACTIVATE_TRANSLATOR_RE = /الوضع\s*الروسي|russian\s*mode/i;
-  const TERMINATE_TRANSLATOR_RE = /\bterminate\b|تيرمينيت|ترمينيت/i;
+  const TERMINATE_TRANSLATOR_RE = /terminat|tirminat|terminet|تيرمين|ترمين|إنهاء|انهاء/i;
 
   const AGENT_MESSAGES = {
     research: "Research Agent (Knowledge Graph) is planned for a future phase.",

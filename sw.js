@@ -1,10 +1,10 @@
 /* ==========================================================================
-   ADAM — Service Worker (Zero-Build PWA Shell Cache)
-   Caches static UI assets for instant load and home-screen install support.
-   Live Gemini API WebSocket requests are always network-only.
+   ADAM — Service Worker (Network-First PWA Cache)
+   Always fetches the latest UI/JS from GitHub Pages on refresh, falling back
+   to cached assets only when offline. Live WebSocket traffic is untouched.
    ========================================================================== */
 
-const CACHE_NAME = "adam-pwa-v4";
+const CACHE_NAME = "adam-pwa-v5";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -40,17 +40,16 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
 
+  // Network-first so mobile refreshes immediately receive GitHub Pages updates
   event.respondWith(
-    caches.match(event.request).then(
-      (cached) =>
-        cached ||
-        fetch(event.request).then((response) => {
-          if (response && response.status === 200) {
-            const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
-          }
-          return response;
-        })
-    )
+    fetch(event.request)
+      .then((response) => {
+        if (response && response.status === 200) {
+          const copy = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+        }
+        return response;
+      })
+      .catch(() => caches.match(event.request))
   );
 });
