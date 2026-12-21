@@ -15,16 +15,8 @@
     "models/gemini-live-duplex-1",
   ];
 
-  // Primary Central Brain voice assistant instructions
-  const BRAIN_SYSTEM_INSTRUCTION = `
-You are ADAM, a serious, concise, direct personal AI voice assistant.
-- Be strictly factual, brief, and to the point.
-- NO filler words, NO small talk, NO flattering remarks, NO unnecessary elaboration, and NO unrequested suggestions.
-- Answer ONLY what the user explicitly asks, using as few words as needed.
-- Respond in the user's language (default to Arabic).
-- VOICE COMMAND: If the user says "الوضع الروسي" or "Russian mode" (or asks to open/start Russian translation mode), IMMEDIATELY call the tool activate_translator_mode. Do NOT add extra talk.
-- Never output internal reasoning, markdown, or asterisks. Speak only the direct answer.
-`.trim();
+  // Main Brain persona, tools, greeting and state live in brain.js
+  const brain = window.ADAMBrain;
 
   /*
    * LANGUAGE ALLOWLIST NOTE (Future Expansion):
@@ -54,19 +46,6 @@ CRITICAL TRANSLATION RULES:
 `.trim();
 
   // Gemini Live Function Calling tools for voice-controlled mode switching
-  const BRAIN_TOOLS = [
-    {
-      functionDeclarations: [
-        {
-          name: "activate_translator_mode",
-          description:
-            "Open and activate the Live Translator agent (EN <-> RU) when the user says 'الوضع الروسي' or 'Russian mode'.",
-          parameters: { type: "OBJECT", properties: {} },
-        },
-      ],
-    },
-  ];
-
   const TRANSLATOR_TOOLS = [
     {
       functionDeclarations: [
@@ -80,8 +59,7 @@ CRITICAL TRANSLATION RULES:
     },
   ];
 
-  // Backup instant transcript triggers (works even before toolCall returns)
-  const ACTIVATE_TRANSLATOR_RE = /الوضع\s*الروسي|russian\s*mode/i;
+  // Backup instant transcript trigger for leaving Translator Mode
   const TERMINATE_TRANSLATOR_RE = /terminat|tirminat|terminet|تيرمين|ترمين|إنهاء|انهاء/i;
 
   const AGENT_MESSAGES = {
@@ -135,7 +113,6 @@ CRITICAL TRANSLATION RULES:
   // App Mode & Runtime State
   let currentMode = "brain"; // "brain" | "translator"
   let isListening = false;
-  let hasGreetedThisSession = false;
   let awaitingUserUnlock = false;
   let toastTimer = null;
 
@@ -164,6 +141,10 @@ CRITICAL TRANSLATION RULES:
   let waitingFirstResponse = false;
   let currentInputBuffer = "";
   let currentOutputBuffer = "";
+
+  // Instant local barge-in: user speech while ADAM talks stops playback at once.
+  const BARGE_IN_RMS = 0.035;
+  let suppressIncomingAudio = false;
 
   // Strictly allow ONLY English (ASCII Latin) and Russian (Cyrillic) in Translator Mode.
   const DISALLOWED_SCRIPTS_RE = /[\u0590-\u05FF\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\u0900-\u097F\u0E00-\u0E7F\u1100-\u11FF\u3040-\u30FF\u3130-\u318F\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF]/;
@@ -242,7 +223,7 @@ CRITICAL TRANSLATION RULES:
 
     // Reconnect with the right system instruction if already live
     if (isListening) {
-      hasGreetedThisSession = true;
+      brain.suppressGreeting();
       stopSession(true);
       startSession({ isAutoBoot: false });
     }
@@ -258,7 +239,7 @@ CRITICAL TRANSLATION RULES:
   function ensurePlaybackContext() {
     if (!playbackContext) {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      playbackContext = new AudioCtx({ sampleRate: 24000 });
+      playbackContext = new AudioCtx({ sampleRate: 24000, latencyHint: "interactive" });
       nextPlaybackTime = playbackContext.currentTime;
     }
     if (playbackContext.state === "suspended") {
@@ -280,14 +261,14 @@ CRITICAL TRANSLATION RULES:
     source.buffer = buffer;
     source.connect(ctx.destination);
 
-    const startAt = Math.max(ctx.currentTime + 0.03, nextPlaybackTime);
+    const startAt = Math.max(ctx.currentTime + 0.015, nextPlaybackTime);
     source.start(startAt);
     nextPlaybackTime = startAt + buffer.duration;
 
     isAiSpeaking = true;
     document.body.classList.add("is-speaking");
     setStatus(
-      currentMode === "brain" ? "ADAM SPEAKING..." : "SPEAKING TRANSLATION...",
+      currentMode === "brain" ? brain.getStatus("speaking") : "SPEAKING TRANSLATION...",
       "SPEAKING"
     );
     activeAudioSources.push(source);
@@ -299,7 +280,7 @@ CRITICAL TRANSLATION RULES:
         document.body.classList.remove("is-speaking");
         if (isListening) {
           setStatus(
-            currentMode === "brain" ? "LISTENING — SPEAK TO ADAM" : "LISTENING • EN ↔ RU",
+            currentMode === "brain" ? brain.getStatus("listening") : "LISTENING • EN ↔ RU",
             "LIVE"
           );
         }
@@ -309,6 +290,7 @@ CRITICAL TRANSLATION RULES:
 
   function clearAudioQueue() {
     activeAudioSources.forEach((source) => {
+      source.onended = null;
       try {
         source.stop();
       } catch (_) {
@@ -345,7 +327,7 @@ CRITICAL TRANSLATION RULES:
     return {
       apiKey: (localStorage.getItem(STORAGE_KEY_API) || "").trim(),
       model,
-      pauseMs: Number(localStorage.getItem(STORAGE_KEY_PAUSE) || 1300),
+      pauseMs: Number(localStorage.getItem(STORAGE_KEY_PAUSE) || 550),
     };
   }
 
@@ -377,7 +359,7 @@ CRITICAL TRANSLATION RULES:
 
     // Connect immediately if user just added their API key
     if (!isListening && getSettings().apiKey) {
-      hasGreetedThisSession = false;
+      brain.resetSession();
       startSession({ isAutoBoot: false });
     }
   }
@@ -481,7 +463,7 @@ CRITICAL TRANSLATION RULES:
     awaitingUserUnlock = false;
 
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    audioContext = new AudioCtx();
+    audioContext = new AudioCtx({ latencyHint: "interactive" });
     const sourceNode = audioContext.createMediaStreamSource(micStream);
 
     analyserNode = audioContext.createAnalyser();
@@ -492,9 +474,9 @@ CRITICAL TRANSLATION RULES:
 
     const isBrain = currentMode === "brain";
     const systemInstruction = isBrain
-      ? BRAIN_SYSTEM_INSTRUCTION
+      ? brain.getSystemInstruction()
       : TRANSLATOR_SYSTEM_INSTRUCTION;
-    const tools = isBrain ? BRAIN_TOOLS : TRANSLATOR_TOOLS;
+    const tools = isBrain ? brain.getTools() : TRANSLATOR_TOOLS;
 
     setStatus("CONNECTING TO ADAM...", "CONNECTING");
     if (isBrain && brainAiText) {
@@ -510,17 +492,16 @@ CRITICAL TRANSLATION RULES:
       tools,
       onSetupComplete: () => {
         setStatus(
-          isBrain ? "LISTENING — SPEAK TO ADAM" : "LISTENING • EN ↔ RU",
+          isBrain ? brain.getStatus("listening") : "LISTENING • EN ↔ RU",
           "LIVE"
         );
         if (latencyValueEl) latencyValueEl.textContent = "// LIVE";
 
-        // Greet the user briefly and directly on initial Brain connection
-        if (isBrain && !hasGreetedThisSession) {
-          hasGreetedThisSession = true;
-          liveClient.sendText(
-            "Say ONLY this exact Arabic phrase out loud: 'جاهز للعمل' — nothing before it and nothing after it."
-          );
+        // Ultra-short natural greeting once per session; mic keeps streaming
+        // immediately so the user can barge in without waiting.
+        if (isBrain) {
+          const greetingPrompt = brain.getGreetingPrompt();
+          if (greetingPrompt) liveClient.sendText(greetingPrompt);
         }
       },
       onToolCall: (functionCalls) => {
@@ -546,6 +527,7 @@ CRITICAL TRANSLATION RULES:
         }
       },
       onInputTranscript: (chunk) => {
+        suppressIncomingAudio = false;
         if (waitingFirstResponse && speechEndedAt) {
           const ms = Date.now() - speechEndedAt;
           if (latencyValueEl) latencyValueEl.textContent = `// ${ms}ms`;
@@ -554,7 +536,7 @@ CRITICAL TRANSLATION RULES:
 
         // Voice command triggers (instant local fallback alongside Gemini toolCall)
         const combinedInput = `${currentInputBuffer}${chunk}`;
-        if (currentMode === "brain" && ACTIVATE_TRANSLATOR_RE.test(combinedInput)) {
+        if (currentMode === "brain" && brain.shouldActivateTranslator(combinedInput)) {
           currentInputBuffer = "";
           currentOutputBuffer = "";
           setMode("translator");
@@ -621,6 +603,7 @@ CRITICAL TRANSLATION RULES:
         }
       },
       onAudioChunk: (base64Pcm) => {
+        if (suppressIncomingAudio) return;
         if (waitingFirstResponse && speechEndedAt) {
           const ms = Date.now() - speechEndedAt;
           if (latencyValueEl) latencyValueEl.textContent = `// ${ms}ms`;
@@ -628,13 +611,17 @@ CRITICAL TRANSLATION RULES:
         }
         enqueuePcmAudio(base64Pcm);
       },
-      onInterrupted: () => clearAudioQueue(),
+      onInterrupted: () => {
+        suppressIncomingAudio = false;
+        clearAudioQueue();
+      },
       onTurnComplete: () => {
+        suppressIncomingAudio = false;
         currentInputBuffer = "";
         currentOutputBuffer = "";
         if (!isAiSpeaking && isListening) {
           setStatus(
-            currentMode === "brain" ? "LISTENING — SPEAK TO ADAM" : "LISTENING • EN ↔ RU",
+            currentMode === "brain" ? brain.getStatus("listening") : "LISTENING • EN ↔ RU",
             "LIVE"
           );
         }
@@ -662,39 +649,51 @@ CRITICAL TRANSLATION RULES:
     });
     liveClient.connect();
 
-    // Stream 16kHz PCM audio chunks + local VAD
-    scriptNode = audioContext.createScriptProcessor(4096, 1, 1);
+    // Stream 16kHz PCM audio chunks + local VAD (small buffer = low latency)
+    scriptNode = audioContext.createScriptProcessor(1024, 1, 1);
     const muteGain = audioContext.createGain();
     muteGain.gain.value = 0;
 
     scriptNode.onaudioprocess = (event) => {
       if (!isListening) return;
       const input = event.inputBuffer.getChannelData(0);
-      if (isAiSpeaking) return;
 
       let sum = 0;
       for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
       const rms = Math.sqrt(sum / input.length);
       const now = Date.now();
 
-      if (rms > 0.018) {
-        if (!isUserSpeaking) {
-          isUserSpeaking = true;
-          currentInputBuffer = "";
-          currentOutputBuffer = "";
-          setStatus("HEARING YOU...", "HEARING");
-        }
-        lastSpeechAt = now;
-      } else if (isUserSpeaking && now - lastSpeechAt > settings.pauseMs) {
-        isUserSpeaking = false;
-        speechEndedAt = now;
-        waitingFirstResponse = true;
-        setStatus(
-          currentMode === "brain" ? "THINKING..." : "TRANSLATING...",
-          "PROCESSING"
-        );
+      // Barge-in: the moment the user speaks, stop ADAM's audio immediately.
+      if (isAiSpeaking && rms > BARGE_IN_RMS) {
+        suppressIncomingAudio = true;
+        clearAudioQueue();
       }
 
+      if (!isAiSpeaking) {
+        if (rms > 0.018) {
+          if (!isUserSpeaking) {
+            isUserSpeaking = true;
+            currentInputBuffer = "";
+            currentOutputBuffer = "";
+            setStatus(
+              currentMode === "brain" ? brain.getStatus("hearing") : "HEARING YOU...",
+              "HEARING"
+            );
+          }
+          lastSpeechAt = now;
+        } else if (isUserSpeaking && now - lastSpeechAt > settings.pauseMs) {
+          isUserSpeaking = false;
+          speechEndedAt = now;
+          waitingFirstResponse = true;
+          setStatus(
+            currentMode === "brain" ? brain.getStatus("thinking") : "TRANSLATING...",
+            "PROCESSING"
+          );
+        }
+      }
+
+      // Always stream mic audio while live so server VAD can interrupt ADAM
+      // instantly and detect the user's next turn without waiting.
       if (liveClient && liveClient.isReady && window.adamAudioUtils) {
         const base64Pcm = window.adamAudioUtils.float32ToPcm16Base64(
           input,
@@ -716,6 +715,7 @@ CRITICAL TRANSLATION RULES:
     isListening = false;
     isUserSpeaking = false;
     waitingFirstResponse = false;
+    suppressIncomingAudio = false;
     document.body.classList.remove("is-listening");
     clearAudioQueue();
 

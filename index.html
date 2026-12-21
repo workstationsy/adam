@@ -13,6 +13,7 @@
   <link rel="apple-touch-icon" href="./assets/icon.svg" />
   <link rel="stylesheet" href="./styles.css" />
   <script src="./gemini-live.js" defer></script>
+  <script src="./brain.js" defer></script>
   <script src="./app.js" defer></script>
 </head>
 <body class="mode-brain">
@@ -180,8 +181,8 @@
         </label>
         <label class="field">
           <span>Smart Turn-Taking Pause (ms)</span>
-          <input type="range" id="pauseSlider" min="600" max="2400" step="100" value="1300" />
-          <small>Waits <strong id="pauseValue">1300</strong> ms of silence before finalizing a turn.</small>
+          <input type="range" id="pauseSlider" min="300" max="2400" step="50" value="550" />
+          <small>Waits <strong id="pauseValue">550</strong> ms of silence before finalizing a turn.</small>
         </label>
       </div>
       <div class="modal-footer">

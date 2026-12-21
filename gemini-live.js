@@ -16,7 +16,7 @@
       this.model = (options.model || "models/gemini-2.5-flash-native-audio-preview-12-2025").trim();
       this.systemInstruction = options.systemInstruction || "";
       this.tools = Array.isArray(options.tools) ? options.tools : null;
-      this.silenceDurationMs = Number(options.silenceDurationMs) || 1300;
+      this.silenceDurationMs = Number(options.silenceDurationMs) || 550;
       this.voiceName = options.voiceName || "Aoede";
 
       // Callbacks
@@ -72,9 +72,14 @@
             inputAudioTranscription: {},
             outputAudioTranscription: {},
             realtimeInputConfig: {
+              // High-sensitivity VAD + immediate barge-in for near-instant replies.
               automaticActivityDetection: {
                 silenceDurationMs: this.silenceDurationMs,
+                prefixPaddingMs: 120,
+                startOfSpeechSensitivity: "START_SENSITIVITY_HIGH",
+                endOfSpeechSensitivity: "END_SENSITIVITY_HIGH",
               },
+              activityHandling: "START_OF_ACTIVITY_INTERRUPTS",
             },
           },
         };
