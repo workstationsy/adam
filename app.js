@@ -19,11 +19,10 @@
   const brain = window.ADAMBrain;
 
   /*
-   * LANGUAGE ALLOWLIST NOTE (Future Expansion):
-   * Live Translator mode is currently locked strictly to English (EN) <-> Russian (RU)
-   * for maximum detection accuracy. Additional languages (e.g., Arabic [AR], German [DE])
-   * can be added back later in TRANSLATOR_SYSTEM_INSTRUCTION, ALLOWED_LETTER_RE,
-   * detectLangCode(), and the UI direction chips in index.html.
+   * LANGUAGE ALLOWLIST NOTE:
+   * Speech is strictly limited to English (EN), Arabic (AR), and Russian (RU).
+   * German, Korean, and every other language are explicitly rejected by the
+   * system instructions and by the script allowlist in Translator Mode.
    */
   const TRANSLATOR_SYSTEM_INSTRUCTION = `
 You are ADAM, a real-time voice idiomatic interpreter.
@@ -32,12 +31,14 @@ EXIT COMMAND (HIGHEST PRIORITY):
 - If the user says "terminate", IMMEDIATELY call the tool terminate_translator_mode. Do NOT translate the word "terminate".
 
 ALLOWED LANGUAGES ONLY (STRICT ALLOWLIST):
-- The user ONLY speaks English (EN) and Russian (RU).
-- NEVER assume, transcribe, or interpret the user's speech as Arabic, German, Korean, Chinese, Japanese, French, Spanish, or ANY other language outside {EN, RU}.
+- The user ONLY speaks English (EN), Arabic (AR), and Russian (RU).
+- NEVER assume, transcribe, or interpret the user's speech as German, Korean, Chinese, Japanese, French, Spanish, or ANY other language outside {EN, AR, RU}.
+- If the audio is unclear or sounds like a language outside {EN, AR, RU}, do not guess or switch languages; stay silent or briefly ask in English to repeat in English, Arabic, or Russian.
 
 STRICT LANGUAGE DIRECTION RULES:
 1. English (EN) -> translate and speak OUT LOUD in natural Russian (RU).
-2. Russian (RU) -> translate and speak OUT LOUD in natural English (EN).
+2. Arabic (AR) -> translate and speak OUT LOUD in natural Russian (RU).
+3. Russian (RU) -> translate and speak OUT LOUD in natural English (EN).
 
 CRITICAL TRANSLATION RULES:
 - NEVER translate literally word-for-word.
@@ -143,13 +144,15 @@ CRITICAL TRANSLATION RULES:
   let currentInputBuffer = "";
   let currentOutputBuffer = "";
 
-  // Instant local barge-in: user speech while ADAM talks stops playback at once.
-  const BARGE_IN_RMS = 0.035;
-  let suppressIncomingAudio = false;
+  // True from the start of ADAM's response until turnComplete/interrupted.
+  // While true, mic audio is NOT uploaded to Gemini: on mobile, speaker echo
+  // would otherwise trigger VAD barge-in and cut the reply off mid-sentence.
+  let assistantTurnActive = false;
 
-  // Strictly allow ONLY English (ASCII Latin) and Russian (Cyrillic) in Translator Mode.
-  const DISALLOWED_SCRIPTS_RE = /[\u0590-\u05FF\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\u0900-\u097F\u0E00-\u0E7F\u1100-\u11FF\u3040-\u30FF\u3130-\u318F\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF]/;
-  const ALLOWED_EN_RU_RE = /[A-Za-z\u0400-\u04FF]/;
+  // Strictly allow ONLY English (Latin), Arabic (Arabic script), and Russian
+  // (Cyrillic) in speech recognition/translation. Other scripts are rejected.
+  const DISALLOWED_SCRIPTS_RE = /[\u0590-\u05FF\u0900-\u097F\u0E00-\u0E7F\u1100-\u11FF\u3040-\u30FF\u3130-\u318F\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF]/;
+  const ALLOWED_LANG_TEXT_RE = /[A-Za-z\u0400-\u04FF\u0600-\u06FF]/;
 
   // -------------------------------------------------------------------------
   // Helpers
@@ -174,6 +177,7 @@ CRITICAL TRANSLATION RULES:
   }
 
   function detectLangCode(text) {
+    if (/[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]/.test(text)) return "AR";
     if (/[\u0400-\u04FF]/.test(text)) return "RU";
     return "EN";
   }
@@ -185,11 +189,11 @@ CRITICAL TRANSLATION RULES:
       .trim();
   }
 
-  function isAllowedEnRu(text) {
+  function isAllowedLanguageText(text) {
     const clean = String(text || "").trim();
     if (!clean) return false;
     if (DISALLOWED_SCRIPTS_RE.test(clean)) return false;
-    return ALLOWED_EN_RU_RE.test(clean);
+    return ALLOWED_LANG_TEXT_RE.test(clean);
   }
 
   function updateDirectionChips(isToRu) {
@@ -219,7 +223,7 @@ CRITICAL TRANSLATION RULES:
     }
 
     if (mode === "translator") {
-      showToast("Live Translator Mode (EN ↔ RU)");
+      showToast("Live Translator Mode (AR/EN ↔ RU)");
     }
 
     // Reconnect with the right system instruction if already live
@@ -258,7 +262,7 @@ CRITICAL TRANSLATION RULES:
         setStatus(
           currentMode === "brain"
             ? brain.getStatus("listening")
-            : "LISTENING • EN ↔ RU",
+            : "LISTENING • AR · EN ↔ RU",
           "LIVE"
         );
       }
@@ -297,7 +301,7 @@ CRITICAL TRANSLATION RULES:
         document.body.classList.remove("is-speaking");
         if (isListening) {
           setStatus(
-            currentMode === "brain" ? brain.getStatus("listening") : "LISTENING • EN ↔ RU",
+            currentMode === "brain" ? brain.getStatus("listening") : "LISTENING • AR · EN ↔ RU",
             "LIVE"
           );
         }
@@ -535,7 +539,7 @@ CRITICAL TRANSLATION RULES:
         audioUnlock.resumeAudioContexts();
         const view = window.ADAMSessionGuard.getSetupAudioView(
           audioUnlock.hasSuspendedContext(),
-          isBrain ? brain.getStatus("listening") : "LISTENING • EN ↔ RU"
+          isBrain ? brain.getStatus("listening") : "LISTENING • AR · EN ↔ RU"
         );
         setStatus(view.pill, view.hud);
         if (latencyValueEl) latencyValueEl.textContent = view.latency;
@@ -571,7 +575,6 @@ CRITICAL TRANSLATION RULES:
         }
       },
       onInputTranscript: (chunk) => {
-        suppressIncomingAudio = false;
         if (waitingFirstResponse && speechEndedAt) {
           const ms = Date.now() - speechEndedAt;
           if (latencyValueEl) latencyValueEl.textContent = `// ${ms}ms`;
@@ -593,10 +596,10 @@ CRITICAL TRANSLATION RULES:
           return;
         }
 
-        if (currentMode === "translator" && !isAllowedEnRu(chunk)) {
+        if (currentMode === "translator" && !isAllowedLanguageText(chunk)) {
           if (!currentInputBuffer.trim() && sourceText) {
-            sourceLangLabel.textContent = "EN / RU ONLY";
-            sourceText.textContent = "(Listening for EN / RU...)";
+            sourceLangLabel.textContent = "AR / EN / RU ONLY";
+            sourceText.textContent = "(Listening for AR / EN / RU...)";
             sourceText.setAttribute("dir", "ltr");
           }
           return;
@@ -622,6 +625,10 @@ CRITICAL TRANSLATION RULES:
         }
       },
       onOutputTranscript: (chunk) => {
+        // Model has started responding: stop uploading mic audio until the
+        // turn finishes so speaker echo cannot trigger barge-in.
+        assistantTurnActive = true;
+        isUserSpeaking = false;
         if (waitingFirstResponse && speechEndedAt) {
           const ms = Date.now() - speechEndedAt;
           if (latencyValueEl) latencyValueEl.textContent = `// ${ms}ms`;
@@ -647,7 +654,8 @@ CRITICAL TRANSLATION RULES:
         }
       },
       onAudioChunk: (base64Pcm) => {
-        if (suppressIncomingAudio) return;
+        assistantTurnActive = true;
+        isUserSpeaking = false;
         if (waitingFirstResponse && speechEndedAt) {
           const ms = Date.now() - speechEndedAt;
           if (latencyValueEl) latencyValueEl.textContent = `// ${ms}ms`;
@@ -656,16 +664,17 @@ CRITICAL TRANSLATION RULES:
         enqueuePcmAudio(base64Pcm);
       },
       onInterrupted: () => {
-        suppressIncomingAudio = false;
+        assistantTurnActive = false;
         clearAudioQueue();
       },
       onTurnComplete: () => {
-        suppressIncomingAudio = false;
+        assistantTurnActive = false;
+        isUserSpeaking = false;
         currentInputBuffer = "";
         currentOutputBuffer = "";
         if (!isAiSpeaking && isListening) {
           setStatus(
-            currentMode === "brain" ? brain.getStatus("listening") : "LISTENING • EN ↔ RU",
+            currentMode === "brain" ? brain.getStatus("listening") : "LISTENING • AR · EN ↔ RU",
             "LIVE"
           );
         }
@@ -712,42 +721,38 @@ CRITICAL TRANSLATION RULES:
       if (!isListening) return;
       const input = event.inputBuffer.getChannelData(0);
 
+      // Do not stream microphone audio while ADAM is responding or still
+      // playing queued audio. Mobile speaker echo would otherwise be detected
+      // as user speech (VAD barge-in) and cut the reply off after a few letters.
+      if (assistantTurnActive || isAiSpeaking) return;
+
       let sum = 0;
       for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
       const rms = Math.sqrt(sum / input.length);
       const now = Date.now();
 
-      // Barge-in: the moment the user speaks, stop ADAM's audio immediately.
-      if (isAiSpeaking && rms > BARGE_IN_RMS) {
-        suppressIncomingAudio = true;
-        clearAudioQueue();
-      }
-
-      if (!isAiSpeaking) {
-        if (rms > 0.018) {
-          if (!isUserSpeaking) {
-            isUserSpeaking = true;
-            currentInputBuffer = "";
-            currentOutputBuffer = "";
-            setStatus(
-              currentMode === "brain" ? brain.getStatus("hearing") : "HEARING YOU...",
-              "HEARING"
-            );
-          }
-          lastSpeechAt = now;
-        } else if (isUserSpeaking && now - lastSpeechAt > settings.pauseMs) {
-          isUserSpeaking = false;
-          speechEndedAt = now;
-          waitingFirstResponse = true;
+      if (rms > 0.018) {
+        if (!isUserSpeaking) {
+          isUserSpeaking = true;
+          currentInputBuffer = "";
+          currentOutputBuffer = "";
           setStatus(
-            currentMode === "brain" ? brain.getStatus("thinking") : "TRANSLATING...",
-            "PROCESSING"
+            currentMode === "brain" ? brain.getStatus("hearing") : "HEARING YOU...",
+            "HEARING"
           );
         }
+        lastSpeechAt = now;
+      } else if (isUserSpeaking && now - lastSpeechAt > settings.pauseMs) {
+        isUserSpeaking = false;
+        speechEndedAt = now;
+        waitingFirstResponse = true;
+        setStatus(
+          currentMode === "brain" ? brain.getStatus("thinking") : "TRANSLATING...",
+          "PROCESSING"
+        );
       }
 
-      // Always stream mic audio while live so server VAD can interrupt ADAM
-      // instantly and detect the user's next turn without waiting.
+      // Stream mic audio while waiting for the user's turn to be finalized.
       if (liveClient && liveClient.isReady && window.adamAudioUtils) {
         const base64Pcm = window.adamAudioUtils.float32ToPcm16Base64(
           input,
@@ -770,7 +775,7 @@ CRITICAL TRANSLATION RULES:
     isListening = false;
     isUserSpeaking = false;
     waitingFirstResponse = false;
-    suppressIncomingAudio = false;
+    assistantTurnActive = false;
     document.body.classList.remove("is-listening");
     clearAudioQueue();
 

@@ -3,10 +3,9 @@
 Zero-build static Progressive Web App (PWA) for desktop and mobile.
 
 ## Current Active Languages
-- **English (`EN`) ↔ Russian (`RU`)** (strictly restricted for high detection accuracy).
-- *Future expansion:* Arabic (`AR`), German (`DE`), and other languages can be added back later in:
-  - `app.js` → `IDIOMATIC_SYSTEM_INSTRUCTION`, `ALLOWED_LETTER_RE`, `detectLangCode()`, `SAMPLE_PHRASES`
-  - `index.html` → direction chips & mobile language pill
+- **Allowed speech in all modes:** Arabic (`AR`), English (`EN`), Russian (`RU`) only.
+- **Live Translator:** `AR / EN → RU` and `RU → EN` (idiomatic, never literal).
+- Other languages (German, Korean, etc.) are explicitly rejected.
 
 ## Files
 - `index.html` — Responsive Hub-and-Spoke (Desktop) & Translator (Mobile) UI
