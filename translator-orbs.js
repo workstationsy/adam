@@ -44,7 +44,7 @@
     const elapsed = Date.now() - pressed.startedAt;
     const left = Math.max(0, MAX_HOLD_MS - elapsed);
     pressed.unit.style.setProperty("--hold-left", String(left / MAX_HOLD_MS));
-    pressed.badge.textContent = `● REC ${formatTime(elapsed)} · release to translate`;
+    pressed.badge.textContent = `● REC ${formatTime(elapsed)}`;
     pressed.badge.classList.toggle("is-ending", left <= 10000);
   }
 

@@ -1064,11 +1064,11 @@ CRITICAL TRANSLATION RULES:
     isUserSpeaking = false;
     assistantTurnActive = false;
     clearAudioQueue();
+    if (!isListening) startSession({ isAutoBoot: false });
     setStatus(
       activeDirection === "toEn" ? "HOLD • SPEAK RUSSIAN → ENGLISH" : "HOLD • SPEAK ARABIC/ENGLISH → RUSSIAN",
       "RECORDING"
     );
-    if (!isListening) startSession({ isAutoBoot: false });
   }
 
   function finishTranslatorPress(dir, wasHold) {
@@ -1080,7 +1080,13 @@ CRITICAL TRANSLATION RULES:
     if (!wasHold) {
       // Single click → continuous live translation in this circle's direction.
       setTranslatorDirection(dir);
-      setStatus(isListening ? getTranslatorListeningStatus() : "CONNECTING...", isListening ? "LIVE" : "CONNECTING");
+      if (isListening) {
+        setStatus(getTranslatorListeningStatus(), "LIVE");
+      } else if (!getSettings().apiKey) {
+        setStatus("TAP NAME TOP-LEFT FOR API KEY", "STANDBY");
+      } else {
+        setStatus("CONNECTING...", "CONNECTING");
+      }
       // Keep the few milliseconds captured during click detection.
       if (chunks.length >= 2) sendChunksWhenReady(chunks, false);
       return;
