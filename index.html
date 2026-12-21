@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#060b14" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="ADAM" />
+  <title>ADAM — Multi-Agent Hub &amp; Live Voice Translator</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./assets/icon.svg" />
+  <link rel="apple-touch-icon" href="./assets/icon.svg" />
+  <link rel="stylesheet" href="./styles.css" />
+  <script src="./gemini-live.js" defer></script>
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <!-- Ambient Background Layers -->
+  <div class="bg-grid" aria-hidden="true"></div>
+  <div class="bg-vignette" aria-hidden="true"></div>
+
+  <div class="app-shell">
+    <!-- Top HUD Bar (Desktop) -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand">
+          <span class="brand-dot" aria-hidden="true"></span>
+          <span class="brand-name">ADAM <span class="brand-light">BRAIN</span></span>
+        </div>
+        <div class="telemetry" aria-label="System telemetry">
+          <span class="telemetry-item">SYS.STATUS <strong class="ok">// STANDBY</strong></span>
+          <span class="telemetry-sep" aria-hidden="true"></span>
+          <span class="telemetry-item">CORE <strong>v1.0.0</strong></span>
+          <span class="telemetry-sep" aria-hidden="true"></span>
+          <span class="telemetry-item">LATENCY <strong id="latencyValue">// --</strong></span>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <div class="lang-pill desktop-hidden" title="Active languages: EN ↔ RU (AR/DE and others can be added in the future)">
+          <span>EN → RU</span>
+          <span class="pill-divider">|</span>
+          <span>RU → EN</span>
+        </div>
+        <span class="hud-clock" id="hudClock" aria-label="Current time">00:00:00</span>
+        <button class="icon-btn" id="openSettingsTop" type="button" title="Settings" aria-label="Open Settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Content: Desktop Hub + Live Panel / Mobile Translator -->
+    <main class="workspace">
+      <!-- Hub-and-Spoke Visual Canvas -->
+      <section class="hub-stage" aria-label="ADAM Agent Hub">
+        <!-- SVG Connection Lines & Orbit Rings -->
+        <svg class="hub-lines" viewBox="0 0 800 640" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+          <defs>
+            <linearGradient id="spokeActive" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#34d399" stop-opacity="0.9"/>
+              <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.5"/>
+            </linearGradient>
+            <linearGradient id="spokeIdle" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#7dd3fc" stop-opacity="0.55"/>
+              <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.2"/>
+            </linearGradient>
+          </defs>
+          <!-- Outer Orbit Rings -->
+          <circle cx="400" cy="320" r="245" fill="none" stroke="#38bdf8" stroke-opacity="0.14" stroke-width="1"/>
+          <circle cx="400" cy="320" r="175" fill="none" stroke="#5eead4" stroke-opacity="0.18" stroke-width="1" stroke-dasharray="4 10"/>
+          <line x1="80" y1="320" x2="720" y2="320" stroke="#38bdf8" stroke-opacity="0.07" stroke-width="1"/>
+          <line x1="400" y1="50" x2="400" y2="590" stroke="#38bdf8" stroke-opacity="0.07" stroke-width="1"/>
+
+          <!-- Spokes connecting nodes to central orb (400, 320) -->
+          <line x1="400" y1="320" x2="215" y2="195" stroke="url(#spokeActive)" stroke-width="1.8"/>
+          <line x1="400" y1="320" x2="575" y2="175" stroke="url(#spokeIdle)" stroke-width="1.2"/>
+          <line x1="400" y1="320" x2="635" y2="320" stroke="url(#spokeIdle)" stroke-width="1.2"/>
+          <line x1="400" y1="320" x2="565" y2="485" stroke="url(#spokeIdle)" stroke-width="1.2"/>
+          <line x1="400" y1="320" x2="225" y2="475" stroke="url(#spokeIdle)" stroke-width="1.2"/>
+
+          <!-- Node Anchor Dots -->
+          <circle cx="290" cy="246" r="3" fill="#34d399"/>
+          <circle cx="508" cy="230" r="2.5" fill="#7dd3fc" opacity="0.7"/>
+          <circle cx="545" cy="320" r="2.5" fill="#7dd3fc" opacity="0.7"/>
+          <circle cx="500" cy="422" r="2.5" fill="#7dd3fc" opacity="0.7"/>
+          <circle cx="295" cy="415" r="2.5" fill="#7dd3fc" opacity="0.7"/>
+        </svg>
+
+        <!-- Central Holographic Brain Orb (Also primary mobile voice orb) -->
+        <div class="brain-orb-wrap" id="brainOrbWrap" role="button" tabindex="0" aria-label="Toggle Live Voice Translator">
+          <div class="orb-ring-ticks" aria-hidden="true"></div>
+          <div class="orb-halo" aria-hidden="true"></div>
+          <div class="orb-sphere" aria-hidden="true">
+            <div class="orb-orbit orbit-1"></div>
+            <div class="orb-orbit orbit-2"></div>
+            <div class="orb-orbit orbit-3"></div>
+            <div class="orb-core"></div>
+          </div>
+          <span class="orb-caption">ADAM CORE</span>
+        </div>
+
+        <!-- Orbiting Sub-Agent Bubbles -->
+        <button class="agent-node node-translator active" data-agent="translator" type="button">
+          <div class="node-bubble">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M5 8l6 6"></path>
+              <path d="M4 14l6-6 2-3"></path>
+              <path d="M2 5h12"></path>
+              <path d="M7 2h1"></path>
+              <path d="M22 22l-5-10-5 10"></path>
+              <path d="M14 18h6"></path>
+            </svg>
+          </div>
+          <div class="node-meta align-right">
+            <span class="node-title"><i class="live-dot"></i> Live Translator</span>
+            <span class="node-sub">ACTIVE • IDIOMATIC</span>
+          </div>
+        </button>
+
+        <button class="agent-node node-research" data-agent="research" type="button">
+          <div class="node-bubble">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+              <polyline points="14 2 14 8 20 8"></polyline>
+              <circle cx="11" cy="14" r="2.5"></circle>
+              <path d="M13 16l2 2"></path>
+            </svg>
+          </div>
+          <div class="node-meta">
+            <span class="node-title">Research</span>
+            <span class="node-sub">KNOWLEDGE GRAPH</span>
+          </div>
+        </button>
+
+        <button class="agent-node node-coding" data-agent="coding" type="button">
+          <div class="node-bubble">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="16 18 22 12 16 6"></polyline>
+              <polyline points="8 6 2 12 8 18"></polyline>
+              <line x1="13" y1="4" x2="11" y2="20"></line>
+            </svg>
+          </div>
+          <div class="node-meta">
+            <span class="node-title">Coding</span>
+            <span class="node-sub">SYNTHESIS • SOON</span>
+          </div>
+        </button>
+
+        <button class="agent-node node-browser" data-agent="browser" type="button">
+          <div class="node-bubble">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="9"></circle>
+              <path d="M3 12h18"></path>
+              <path d="M12 3a14 14 0 0 1 0 18"></path>
+              <path d="M12 3a14 14 0 0 0 0 18"></path>
+            </svg>
+          </div>
+          <div class="node-meta">
+            <span class="node-title">Browser</span>
+            <span class="node-sub">WEB AGENT • SOON</span>
+          </div>
+        </button>
+
+        <button class="agent-node node-automations" data-agent="automations" type="button">
+          <div class="node-bubble">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="4" width="6" height="6" rx="1.5"></rect>
+              <rect x="15" y="14" width="6" height="6" rx="1.5"></rect>
+              <path d="M9 7h4a2 2 0 0 1 2 2v5"></path>
+              <circle cx="15" cy="7" r="1.5"></circle>
+              <circle cx="9" cy="17" r="1.5"></circle>
+            </svg>
+          </div>
+          <div class="node-meta align-right">
+            <span class="node-title">Automations</span>
+            <span class="node-sub">WORKFLOWS • SOON</span>
+          </div>
+        </button>
+      </section>
+
+      <!-- Live Translator Glassmorphic Panel -->
+      <aside class="translator-panel" aria-label="Live Voice Translator">
+        <div class="panel-top">
+          <div class="status-pill" id="statusPill">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="statusText">STANDBY • SMART TURN-TAKING</span>
+          </div>
+        </div>
+
+        <div class="waveform-wrap" aria-hidden="true">
+          <canvas id="waveformCanvas" width="420" height="150"></canvas>
+          <div class="waveform-placeholder-line"></div>
+        </div>
+
+        <div class="translation-card">
+          <!-- Future expansion: add more language pairs here (e.g., AR, DE -> RU) -->
+          <div class="direction-bar">
+            <span class="dir-chip active">EN → RU</span>
+            <span class="dir-chip">RU → EN</span>
+          </div>
+
+          <div class="phrase-block">
+            <div class="phrase-label">
+              <span id="sourceLangLabel">EN · DETECTED (PREVIEW)</span>
+              <span class="lang-tag" id="sourceLangTag">EN</span>
+            </div>
+            <p class="phrase-text source" id="sourceText">Break a leg!</p>
+          </div>
+
+          <div class="phrase-divider" aria-hidden="true"></div>
+
+          <div class="phrase-block">
+            <div class="phrase-label">
+              <span id="targetLangLabel">RU · IDIOMATIC</span>
+              <span class="lang-tag target" id="targetLangTag">RU</span>
+            </div>
+            <p class="phrase-text target" id="targetText">Ни пуха, ни пера!</p>
+          </div>
+
+          <div class="mini-wave" aria-hidden="true">
+            <span></span><span></span><span></span><span></span><span></span>
+            <span></span><span></span><span></span><span></span><span></span>
+            <span></span><span></span><span></span><span></span><span></span>
+            <span></span><span></span><span></span><span></span><span></span>
+            <span></span><span></span><span></span><span></span><span></span>
+          </div>
+        </div>
+
+        <div class="panel-controls">
+          <button class="control-btn" id="openHubBtn" type="button" title="Agents Hub" aria-label="Open Agents Hub">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="5" r="2.5"></circle>
+              <circle cx="5" cy="18" r="2.5"></circle>
+              <circle cx="19" cy="18" r="2.5"></circle>
+              <line x1="10.8" y1="7.2" x2="6.3" y2="15.8"></line>
+              <line x1="13.2" y1="7.2" x2="17.7" y2="15.8"></line>
+              <line x1="7.5" y1="18" x2="16.5" y2="18"></line>
+            </svg>
+          </button>
+
+          <button class="mic-btn" id="micToggleBtn" type="button" title="Start or stop listening" aria-label="Toggle microphone">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path>
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+              <line x1="12" y1="19" x2="12" y2="22"></line>
+            </svg>
+          </button>
+
+          <button class="control-btn" id="openSettingsBtn" type="button" title="Settings" aria-label="Open Settings">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="3"></circle>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+            </svg>
+          </button>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Mobile Agents Drawer -->
+  <div class="modal-backdrop" id="agentsModal" hidden>
+    <div class="modal-card agents-card" role="dialog" aria-modal="true" aria-labelledby="agentsTitle">
+      <div class="modal-header">
+        <h2 id="agentsTitle">ADAM Sub-Agents</h2>
+        <button class="icon-btn" id="closeAgentsBtn" type="button" aria-label="Close Agents">✕</button>
+      </div>
+      <div class="agents-list">
+        <button class="agent-row active" data-agent="translator" type="button">
+          <span class="agent-row-dot live"></span>
+          <span class="agent-row-info">
+            <strong>Live Translator</strong>
+            <small>ACTIVE • EN → RU | RU → EN</small>
+          </span>
+        </button>
+        <button class="agent-row" data-agent="research" type="button">
+          <span class="agent-row-dot"></span>
+          <span class="agent-row-info">
+            <strong>Research</strong>
+            <small>KNOWLEDGE GRAPH • SOON</small>
+          </span>
+        </button>
+        <button class="agent-row" data-agent="coding" type="button">
+          <span class="agent-row-dot"></span>
+          <span class="agent-row-info">
+            <strong>Coding</strong>
+            <small>SYNTHESIS • SOON</small>
+          </span>
+        </button>
+        <button class="agent-row" data-agent="browser" type="button">
+          <span class="agent-row-dot"></span>
+          <span class="agent-row-info">
+            <strong>Browser</strong>
+            <small>WEB AGENT • SOON</small>
+          </span>
+        </button>
+        <button class="agent-row" data-agent="automations" type="button">
+          <span class="agent-row-dot"></span>
+          <span class="agent-row-info">
+            <strong>Automations</strong>
+            <small>WORKFLOWS • SOON</small>
+          </span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings Modal -->
+  <div class="modal-backdrop" id="settingsModal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+      <div class="modal-header">
+        <h2 id="settingsTitle">ADAM Settings</h2>
+        <button class="icon-btn" id="closeSettingsBtn" type="button" aria-label="Close Settings">✕</button>
+      </div>
+      <div class="modal-body">
+        <label class="field">
+          <span>Google AI Studio API Key</span>
+          <input type="password" id="apiKeyInput" name="adam-api-key" placeholder="AIza..." autocomplete="new-password" />
+          <small>Stored locally in your browser only. Required for Gemini Live API.</small>
+        </label>
+        <label class="field">
+          <span>Gemini Live Model</span>
+          <select id="modelInput" name="adam-gemini-model">
+            <option value="models/gemini-2.5-flash-native-audio-preview-12-2025">models/gemini-2.5-flash-native-audio-preview-12-2025 (Recommended)</option>
+            <option value="models/gemini-live-1">models/gemini-live-1</option>
+            <option value="models/gemini-live-duplex-1">models/gemini-live-duplex-1</option>
+          </select>
+          <small>Choose a Live API model enabled on your Google AI Studio key.</small>
+        </label>
+        <label class="field">
+          <span>Smart Turn-Taking Pause (ms)</span>
+          <input type="range" id="pauseSlider" min="600" max="2400" step="100" value="1300" />
+          <small>Waits <strong id="pauseValue">1300</strong> ms of silence before finalizing a turn.</small>
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-primary" id="saveSettingsBtn" type="button">Save Settings</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

@@ -1,0 +1,19 @@
+{
+  "name": "ADAM — Live Voice Translator",
+  "short_name": "ADAM",
+  "description": "J.A.R.V.I.S.-style multi-agent hub with real-time idiomatic voice translation (AR/EN/DE → RU, RU → EN).",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#060b14",
+  "theme_color": "#060b14",
+  "lang": "en",
+  "icons": [
+    {
+      "src": "./assets/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

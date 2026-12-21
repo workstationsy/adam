@@ -1,0 +1,27 @@
+# Secrets & Environment Variables (NEVER commit API keys)
+.env
+.env.*
+*.key
+*.pem
+config.local.*
+secrets.*
+
+# OS & Editor Files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+
+# Dependencies & Build Outputs (if added in future phases)
+node_modules/
+dist/
+build/
+
+# Logs & Temp Files
+*.log
+*.tmp
+
+# Keep local design mockups and handoff plan out of Git
+PROJECT_PLAN.md
+design/

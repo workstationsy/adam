@@ -1,0 +1,273 @@
+/* ==========================================================================
+   ADAM — Gemini Live API WebSocket Client (Zero-Build Browser Module)
+   Handles bidirectional real-time audio streaming (16kHz PCM in / 24kHz PCM out)
+   with Smart Turn-Taking (automaticActivityDetection).
+   ========================================================================== */
+
+(function (global) {
+  "use strict";
+
+  const WS_ENDPOINT =
+    "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
+
+  class GeminiLiveClient {
+    constructor(options = {}) {
+      this.apiKey = (options.apiKey || "").trim();
+      this.model = (options.model || "models/gemini-live-1").trim();
+      this.systemInstruction = options.systemInstruction || "";
+      this.silenceDurationMs = Number(options.silenceDurationMs) || 1300;
+      this.voiceName = options.voiceName || "Aoede";
+
+      // Callbacks
+      this.onOpen = options.onOpen || (() => {});
+      this.onSetupComplete = options.onSetupComplete || (() => {});
+      this.onInputTranscript = options.onInputTranscript || (() => {});
+      this.onOutputTranscript = options.onOutputTranscript || (() => {});
+      this.onAudioChunk = options.onAudioChunk || (() => {});
+      this.onTurnComplete = options.onTurnComplete || (() => {});
+      this.onInterrupted = options.onInterrupted || (() => {});
+      this.onError = options.onError || (() => {});
+      this.onClose = options.onClose || (() => {});
+
+      this.ws = null;
+      this.isReady = false;
+      this._manualClose = false;
+    }
+
+    connect() {
+      if (!this.apiKey) {
+        this.onError(new Error("Missing Google AI Studio API Key."));
+        return;
+      }
+
+      this._manualClose = false;
+      this.isReady = false;
+
+      const normalizedModel = this.model.startsWith("models/")
+        ? this.model
+        : `models/${this.model}`;
+
+      const url = `${WS_ENDPOINT}?key=${encodeURIComponent(this.apiKey)}`;
+      this.ws = new WebSocket(url);
+
+      this.ws.addEventListener("open", () => {
+        console.info("[ADAM GeminiLive] WebSocket opened, sending setup for model:", normalizedModel);
+        this.onOpen();
+
+        const setupPayload = {
+          setup: {
+            model: normalizedModel,
+            generationConfig: {
+              responseModalities: ["AUDIO"],
+              speechConfig: {
+                voiceConfig: {
+                  prebuiltVoiceConfig: {
+                    voiceName: this.voiceName,
+                  },
+                },
+              },
+            },
+            inputAudioTranscription: {},
+            outputAudioTranscription: {},
+            realtimeInputConfig: {
+              automaticActivityDetection: {
+                silenceDurationMs: this.silenceDurationMs,
+              },
+            },
+          },
+        };
+
+        if (this.systemInstruction) {
+          setupPayload.setup.systemInstruction = {
+            parts: [{ text: this.systemInstruction }],
+          };
+        }
+
+        this._send(setupPayload);
+      });
+
+      this.ws.addEventListener("message", async (event) => {
+        try {
+          const text =
+            typeof event.data === "string"
+              ? event.data
+              : await event.data.text();
+          const msg = JSON.parse(text);
+          this._handleServerMessage(msg);
+        } catch (err) {
+          this.onError(err);
+        }
+      });
+
+      this.ws.addEventListener("error", () => {
+        this.onError(
+          new Error("WebSocket connection error. Check your API key and model name.")
+        );
+      });
+
+      this.ws.addEventListener("close", (event) => {
+        console.warn("[ADAM GeminiLive] Closed:", event.code, event.reason);
+        this.isReady = false;
+        this.onClose({
+          code: event.code,
+          reason: event.reason || "",
+          wasManual: this._manualClose,
+        });
+      });
+    }
+
+    _handleServerMessage(msg) {
+      if (msg.error) {
+        this.onError(
+          new Error(msg.error.message || "Gemini Live API returned an error.")
+        );
+        return;
+      }
+
+      if (msg.setupComplete) {
+        this.isReady = true;
+        this.onSetupComplete();
+        return;
+      }
+
+      const content = msg.serverContent;
+      if (!content) return;
+
+      if (content.interrupted) {
+        this.onInterrupted();
+      }
+
+      if (content.inputTranscription && content.inputTranscription.text) {
+        this.onInputTranscript(content.inputTranscription.text);
+      }
+
+      if (content.outputTranscription && content.outputTranscription.text) {
+        this.onOutputTranscript(content.outputTranscription.text);
+      }
+
+      if (content.modelTurn && Array.isArray(content.modelTurn.parts)) {
+        for (const part of content.modelTurn.parts) {
+          // Never display internal reasoning / thought parts
+          if (part.thought === true) continue;
+
+          if (
+            part.inlineData &&
+            part.inlineData.data &&
+            String(part.inlineData.mimeType || "").startsWith("audio/pcm")
+          ) {
+            this.onAudioChunk(part.inlineData.data, part.inlineData.mimeType);
+          } else if (part.text && !content.outputTranscription) {
+            this.onOutputTranscript(part.text);
+          }
+        }
+      }
+
+      if (content.turnComplete) {
+        this.onTurnComplete();
+      }
+    }
+
+    sendAudioChunk(base64Pcm16) {
+      if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.isReady) {
+        return false;
+      }
+      this._send({
+        realtimeInput: {
+          audio: {
+            data: base64Pcm16,
+            mimeType: "audio/pcm;rate=16000",
+          },
+        },
+      });
+      return true;
+    }
+
+    sendText(text) {
+      if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.isReady) {
+        return false;
+      }
+      this._send({
+        clientContent: {
+          turns: [{ role: "user", parts: [{ text }] }],
+          turnComplete: true,
+        },
+      });
+      return true;
+    }
+
+    _send(obj) {
+      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+        this.ws.send(JSON.stringify(obj));
+      }
+    }
+
+    disconnect() {
+      this._manualClose = true;
+      this.isReady = false;
+      if (this.ws) {
+        try {
+          this.ws.close(1000, "User stopped session");
+        } catch (_) {
+          // ignore close errors
+        }
+        this.ws = null;
+      }
+    }
+  }
+
+  // Audio conversion utilities (Float32 -> 16kHz 16-bit PCM little-endian Base64)
+  function downsampleTo16k(float32Buffer, inputSampleRate) {
+    if (inputSampleRate === 16000) return float32Buffer;
+    const ratio = inputSampleRate / 16000;
+    const newLength = Math.round(float32Buffer.length / ratio);
+    const result = new Float32Array(newLength);
+    let offsetResult = 0;
+    let offsetBuffer = 0;
+    while (offsetResult < result.length) {
+      const nextOffsetBuffer = Math.round((offsetResult + 1) * ratio);
+      let accum = 0;
+      let count = 0;
+      for (let i = offsetBuffer; i < nextOffsetBuffer && i < float32Buffer.length; i++) {
+        accum += float32Buffer[i];
+        count++;
+      }
+      result[offsetResult] = count > 0 ? accum / count : 0;
+      offsetResult++;
+      offsetBuffer = nextOffsetBuffer;
+    }
+    return result;
+  }
+
+  function float32ToPcm16Base64(float32Buffer, inputSampleRate) {
+    const downsampled = downsampleTo16k(float32Buffer, inputSampleRate);
+    const pcm16 = new Int16Array(downsampled.length);
+    for (let i = 0; i < downsampled.length; i++) {
+      const s = Math.max(-1, Math.min(1, downsampled[i]));
+      pcm16[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+    }
+    const bytes = new Uint8Array(pcm16.buffer);
+    let binary = "";
+    const chunkSize = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
+    }
+    return btoa(binary);
+  }
+
+  function base64Pcm16ToFloat32(base64Data) {
+    const binary = atob(base64Data);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    const int16 = new Int16Array(bytes.buffer);
+    const float32 = new Float32Array(int16.length);
+    for (let i = 0; i < int16.length; i++) {
+      float32[i] = int16[i] / 32768;
+    }
+    return float32;
+  }
+
+  global.GeminiLiveClient = GeminiLiveClient;
+  global.adamAudioUtils = { float32ToPcm16Base64, base64Pcm16ToFloat32 };
+})(window);
