@@ -14,22 +14,23 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./assets/icon.svg" />
   <link rel="apple-touch-icon" href="./assets/icon.svg" />
-  <script src="./js/fresh-boot.js?v=21"></script>
-  <link rel="stylesheet" href="./styles.css?v=21" />
-  <script src="./js/gemini-live.js?v=21" defer></script>
-  <script src="./js/usage-tracker.js?v=21" defer></script>
-  <script src="./js/brain.js?v=21" defer></script>
-  <script src="./js/audio-unlock.js?v=21" defer></script>
-  <script src="./js/session-guard.js?v=21" defer></script>
-  <script src="./js/translator-config.js?v=21" defer></script>
-  <script src="./js/translator-orbs.js?v=21" defer></script>
-  <script src="./js/audio-playback.js?v=21" defer></script>
-  <script src="./js/radial-waves.js?v=21" defer></script>
-  <script src="./js/ui-shell.js?v=21" defer></script>
-  <script src="./js/settings.js?v=21" defer></script>
-  <script src="./js/vad-controller.js?v=21" defer></script>
-  <script src="./js/session-orchestrator.js?v=21" defer></script>
-  <script src="./app.js?v=21" defer></script>
+  <script src="./js/fresh-boot.js?v=22"></script>
+  <link rel="stylesheet" href="./styles.css?v=22" />
+  <script src="./js/gemini-live.js?v=22" defer></script>
+  <script src="./js/usage-tracker.js?v=22" defer></script>
+  <script src="./js/history-log.js?v=22" defer></script>
+  <script src="./js/brain.js?v=22" defer></script>
+  <script src="./js/audio-unlock.js?v=22" defer></script>
+  <script src="./js/session-guard.js?v=22" defer></script>
+  <script src="./js/translator-config.js?v=22" defer></script>
+  <script src="./js/translator-orbs.js?v=22" defer></script>
+  <script src="./js/audio-playback.js?v=22" defer></script>
+  <script src="./js/radial-waves.js?v=22" defer></script>
+  <script src="./js/ui-shell.js?v=22" defer></script>
+  <script src="./js/settings.js?v=22" defer></script>
+  <script src="./js/vad-controller.js?v=22" defer></script>
+  <script src="./js/session-orchestrator.js?v=22" defer></script>
+  <script src="./app.js?v=22" defer></script>
 </head>
 <body class="mode-brain">
   <!-- Ambient Background Layers -->
@@ -263,6 +264,19 @@
               <a href="https://aistudio.google.com/usage" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;">View Google AI Studio Usage</a>
             </p>
           </div>
+        </div>
+        <div class="history-panel" id="historyPanel">
+          <div class="field">
+            <span>Recent History <small id="historyCount">0/60</small></span>
+            <small>Saved locally only: recent translations and ADAM Brain transcripts.</small>
+            <div class="history-actions">
+              <button class="history-action-btn" id="historyCopyAllBtn" type="button">Copy All</button>
+              <button class="history-action-btn" id="historyExportBtn" type="button">Export Markdown</button>
+              <button class="history-action-btn history-clear-btn" id="historyClearBtn" type="button">Clear</button>
+            </div>
+          </div>
+          <p class="history-empty" id="historyEmpty">No saved translations or Brain transcripts yet.</p>
+          <div class="history-list" id="historyList"></div>
         </div>
       </div>
       <div class="modal-footer">

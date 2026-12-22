@@ -1256,3 +1256,84 @@ body.is-listening .mic-btn {
   color: inherit;
   text-decoration: underline;
 }
+
+/* ==========================================================================
+   History Log Panel (Settings Modal)
+   ========================================================================== */
+.history-panel {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--panel-border);
+}
+
+.history-panel .history-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.history-action-btn,
+.history-copy-btn {
+  border: 1px solid var(--panel-border);
+  background: rgba(14, 165, 233, 0.16);
+  color: var(--text-primary);
+  border-radius: 6px;
+  padding: 7px 10px;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.history-action-btn:hover,
+.history-copy-btn:hover {
+  background: rgba(14, 165, 233, 0.3);
+}
+
+.history-clear-btn {
+  border-color: rgba(248, 113, 113, 0.35);
+  background: rgba(220, 38, 38, 0.16);
+}
+
+.history-empty {
+  margin: 8px 0 0;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 240px;
+  overflow-y: auto;
+  margin-top: 8px;
+}
+
+.history-item {
+  border: 1px solid var(--panel-border);
+  background: rgba(255, 255, 255, 0.03);
+  border-radius: 8px;
+  padding: 8px;
+}
+
+.history-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.68rem;
+  letter-spacing: 0.04em;
+  color: var(--cyan);
+}
+
+.history-text {
+  margin-top: 4px;
+  font-size: 0.82rem;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.history-copy-btn {
+  margin-top: 6px;
+  padding: 5px 9px;
+  font-size: 0.72rem;
+}

@@ -55,7 +55,9 @@
     let holdSendTimer = null;
     let sessionGeneration = 0;
     let sessionStarting = false;
+    let liveSessionMode = null;
     let liveSessionDirection = null;
+    let liveSessionSettingsKey = null;
     let liveClient = null;
     let currentInputBuffer = "";
     let currentOutputBuffer = "";
@@ -70,6 +72,11 @@
       if (!brainAiText) return;
       brainAiText.textContent = text;
       brainAiText.setAttribute("dir", dir);
+    }
+
+    function recordHistory(data) {
+      const log = global.ADAMHistoryLog;
+      if (log && typeof log.record === "function") log.record(data);
     }
 
     // -----------------------------------------------------------------------
@@ -180,13 +187,94 @@
     }
 
     function restartSessionForDirection() {
+      // Fast reconnect fallback: keep the mic capture pipeline alive and only
+      // replace the Live WebSocket when context reuse is not possible.
       brain.suppressGreeting();
-      // Keep the mic capture pipeline alive across direction switches: only
-      // the Live WebSocket/session is replaced. This avoids re-acquiring the
-      // mic and recreating AudioContexts on every switch (which glitches
-      // mobile audio).
       stopSession(true, { keepMic: true });
       startSession({ isAutoBoot: false });
+    }
+
+    function getSessionSettingsKey() {
+      const settings = settingsStore.getSettings();
+      return `${settings.apiKey || ""}|${settings.model || ""}|${settings.pauseMs || ""}`;
+    }
+
+    function getUnifiedSessionTools() {
+      const seen = new Set();
+      const declarations = [];
+      const groups = [];
+      if (typeof brain.getTools === "function") groups.push(...brain.getTools());
+      if (cfg.TOOLS) groups.push(...cfg.TOOLS);
+      for (const group of groups) {
+        const list = group && Array.isArray(group.functionDeclarations)
+          ? group.functionDeclarations
+          : [];
+        for (const decl of list) {
+          if (!decl || !decl.name || seen.has(decl.name)) continue;
+          seen.add(decl.name);
+          declarations.push(decl);
+        }
+      }
+      return declarations.length ? [{ functionDeclarations: declarations }] : null;
+    }
+
+    function buildSessionContextUpdate() {
+      const isBrain = currentMode === "brain";
+      const label = isBrain
+        ? "ADAM BRAIN"
+        : `LIVE TRANSLATOR ${cfg.DIRECTIONS[activeDirection].name}`;
+      const instruction = isBrain
+        ? brain.getSystemInstruction()
+        : cfg.buildSystemInstruction(activeDirection);
+      return [
+        `[ADAM INTERNAL SESSION UPDATE — switch to ${label}]`,
+        "The active persona and instructions have changed. Discard all previous persona, direction, language-lock and response rules. For every future turn follow ONLY the updated instructions below. Do not reply or acknowledge this update; stay silent until the next user input.",
+        "",
+        instruction,
+      ].join("\n");
+    }
+
+    // Reuses the ready WebSocket and swaps persona/direction instructions via
+    // a lightweight silent context update. Returns false when the active
+    // session cannot be updated and a fast reconnect is required.
+    function tryUpdateLiveSessionContext() {
+      if (!isListening || sessionStarting || !liveClient) return false;
+      if (typeof liveClient.isConnected === "function" && !liveClient.isConnected()) {
+        return false;
+      }
+      if (typeof liveClient.updateContext !== "function") return false;
+      if (liveSessionSettingsKey !== getSessionSettingsKey()) return false;
+      if (!liveClient.updateContext(buildSessionContextUpdate())) return false;
+
+      liveSessionMode = currentMode;
+      liveSessionDirection = currentMode === "translator" ? activeDirection : null;
+      assistantTurnActive = false;
+      holdAwaitingReply = false;
+      clearHoldReplyTimer();
+      clearHoldSendTimer();
+      currentInputBuffer = "";
+      currentOutputBuffer = "";
+      currentTurnSourceState = "unknown";
+
+      if (isAiSpeaking()) liveClient.sendInterrupt();
+      playback.bargeIn();
+      vad.interruptTurn();
+      document.body.classList.remove("is-speaking");
+      if (translatorOrbs) {
+        if (currentMode === "translator") translatorOrbs.setDirection(activeDirection);
+        translatorOrbs.setPhase("idle");
+      }
+      setStatus(
+        currentMode === "brain" ? brain.getStatus("listening") : getTranslatorListeningStatus(),
+        "LIVE"
+      );
+      return true;
+    }
+
+    function syncLiveSessionContext() {
+      if (tryUpdateLiveSessionContext()) return true;
+      restartSessionForDirection();
+      return false;
     }
 
     // -----------------------------------------------------------------------
@@ -229,9 +317,7 @@
       if (radial) radial.resize();
 
       if (isListening || sessionStarting) {
-        brain.suppressGreeting();
-        stopSession(true, { keepMic: true });
-        startSession({ isAutoBoot: false });
+        syncLiveSessionContext();
       }
     }
 
@@ -261,6 +347,7 @@
       const generation = ++sessionGeneration;
       const sessionMode = currentMode;
       const sessionDir = sessionMode === "translator" ? activeDirection : null;
+      liveSessionMode = sessionMode;
       liveSessionDirection = sessionDir;
 
       playback.ensureContext();
@@ -296,7 +383,7 @@
         const systemInstruction = isBrain
           ? brain.getSystemInstruction()
           : cfg.buildSystemInstruction(sessionDir);
-        const tools = isBrain ? brain.getTools() : cfg.TOOLS;
+        const tools = getUnifiedSessionTools();
         let sessionError = null;
 
         if (!global.ADAMSessionGuard.isLiveClientAvailable()) {
@@ -489,6 +576,20 @@
           },
           onTurnComplete: () => {
             if (generation !== sessionGeneration) return;
+            const turnSource = currentInputBuffer.trim();
+            const turnOutput = cfg.stripThinkingNoise(currentOutputBuffer);
+            if (
+              turnSource &&
+              turnOutput &&
+              !(currentMode === "translator" && currentTurnSourceState === "wrong")
+            ) {
+              recordHistory({
+                kind: currentMode === "brain" ? "brain" : "translation",
+                direction: currentMode === "translator" ? activeDirection : null,
+                source: turnSource,
+                target: turnOutput,
+              });
+            }
             assistantTurnActive = false;
             holdAwaitingReply = false;
             clearTimeout(holdReplyTimer);
@@ -534,6 +635,8 @@
         }
 
         isListening = true;
+        liveSessionMode = sessionMode;
+        liveSessionSettingsKey = getSessionSettingsKey();
         document.body.classList.add("is-listening");
       } finally {
         if (generation === sessionGeneration) sessionStarting = false;
@@ -544,7 +647,9 @@
       const keepMic = options.keepMic === true;
       sessionGeneration += 1;
       sessionStarting = false;
+      liveSessionMode = null;
       liveSessionDirection = null;
+      liveSessionSettingsKey = null;
       global.ADAMUsage.recordSessionEnd();
       isListening = false;
       vad.resetForStop();
@@ -708,12 +813,14 @@
           return;
         }
         if (isListening || sessionStarting) {
-          restartSessionForDirection();
+          const reused = syncLiveSessionContext();
+          if (translatorOrbs) translatorOrbs.setPhase("idle");
+          if (!reused) setStatus("CONNECTING...", "CONNECTING");
         } else {
           startSession({ isAutoBoot: false });
+          if (translatorOrbs) translatorOrbs.setPhase("idle");
+          setStatus("CONNECTING...", "CONNECTING");
         }
-        if (translatorOrbs) translatorOrbs.setPhase("idle");
-        setStatus("CONNECTING...", "CONNECTING");
         return;
       }
 
@@ -724,8 +831,9 @@
       if (!payload.speechDetected) {
         if (switching) {
           if (isListening || sessionStarting) {
-            restartSessionForDirection();
-            setStatus("CONNECTING...", "CONNECTING");
+            if (!syncLiveSessionContext()) {
+              setStatus("CONNECTING...", "CONNECTING");
+            }
           } else if (hasApiKey()) {
             startSession({ isAutoBoot: false });
             setStatus("CONNECTING...", "CONNECTING");
@@ -748,7 +856,7 @@
 
       if (switching || (!isListening && !sessionStarting)) {
         if (isListening || sessionStarting) {
-          restartSessionForDirection();
+          syncLiveSessionContext();
         } else {
           startSession({ isAutoBoot: false });
         }

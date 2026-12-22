@@ -302,11 +302,18 @@
       return true;
     }
 
+    isConnected() {
+      return !!(this.ws && this.ws.readyState === WebSocket.OPEN && this.isReady);
+    }
+
     // Appends a silent context turn without triggering a model response.
-    // Used by Translator mode to switch the active direction (blue/red orb)
-    // without reconnecting the Live session.
+    // Used to switch persona / direction instructions over the active
+    // WebSocket instead of tearing down and reconnecting the Live session.
     sendContext(text) {
-      if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.isReady) {
+      if (typeof text !== "string" || !text.trim()) {
+        return false;
+      }
+      if (!this.isConnected()) {
         return false;
       }
       this._send({
@@ -316,6 +323,11 @@
         },
       });
       return true;
+    }
+
+    // Lightweight in-session instruction update (same transport as sendContext).
+    updateContext(text) {
+      return this.sendContext(text);
     }
 
     // Forces the server to finalize the current user turn right now.
