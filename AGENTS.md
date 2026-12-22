@@ -1,40 +1,6 @@
-# AGENTS.md — ADAM
-
-PWA ثابت بدون build (HTML/CSS/JS فقط) لمساعد صوتي عبر Gemini Live API:
-- `ADAM BRAIN`: مساعد صوتي (عربي/إنجليزي/روسي فقط).
-- `LIVE TRANSLATOR`: دائرة زرقاء `AR/EN → RU`، دائرة حمراء `RU → EN`، ترجمة اصطلاحية لا حرفية.
-
-## قواعد إلزامية
-- **لا تضف ميزات جديدة داخل `app.js`** — ضع كل ميزة في ملف JS مستقل ثم أضفه إلى `index.html` و`APP_SHELL` في `sw.js` مع رفع `CACHE_NAME`.
-- `app.js` منسّق فقط: الجلسات، VAD، تبديل الأوضاع، وربط الوحدات. لا تكرر منطقاً موجوداً في `js/`.
-- اللغات المسموحة فقط: العربية والإنجليزية والروسية. أي لغة أخرى تُرفض.
-- مفتاح API يُخزّن في `localStorage` فقط ولا يُرفع إلى Git.
-- الميكروفون يتطلب HTTPS أو localhost.
-- اختبر بعد التعديل عبر فتح `index.html` والتأكد من عدم وجود أخطاء console.
-
-## خريطة الملفات
-| الملف | الدور |
-|---|---|
-| `index.html` | واجهة الشريط العلوي، الكرات، بطاقة الترجمة، نافذتا الوكلاء والإعدادات |
-| `styles.css` | التصميم البصري الداكن وحركات الكرات والنوافذ |
-| `app.js` | المنسّق: جلسة Live، VAD، الأوضاع، ربط الوحدات |
-| `js/fresh-boot.js` | تصفير الحالة/الكاش/Service Worker عند كل فتح (يبقي مفتاح API) |
-| `js/brain.js` | شخصية العقل وأدواته والترحيب (`window.ADAMBrain`) |
-| `js/gemini-live.js` | عميل WebSocket لـ Gemini Live + تحويل PCM (`GeminiLiveClient`, `adamAudioUtils`) |
-| `js/translator-config.js` | الاتجاهات، تعليمات النظام، الأدوات، قواعد اللغة وبناء تسجيل الضغط المطوّل |
-| `js/translator-orbs.js` | إيماءات دائرتي المترجم: ضغطة = لايف، استمرار = تسجيل يُرسل عند الرفع |
-| `js/audio-playback.js` | طابور تشغيل PCM 24kHz وحالات التحدث |
-| `js/radial-waves.js` | رسم الموجات الدائرية على canvas لكل دائرة |
-| `js/ui-shell.js` | Toast، شريط الحالة/زمن الاستجابة، الساعة، درج الوكلاء |
-| `js/settings.js` | حفظ/تحميل الإعدادات ونافذة الإعدادات |
-| `js/audio-unlock.js` | استئناف AudioContext عند أول تفاعل مستخدم |
-| `js/session-guard.js` | فحص المفتاح، أمان الاتصال، رسائل الإغلاق |
-| `js/usage-tracker.js` | تتبع الاستخدام اليومي (دقائق/توكنز/جلسات) ولوحة الإعدادات |
-| `sw.js` | Service Worker (Network-First) |
-| `manifest.json`, `assets/icon.svg` | بيانات وتثبيت PWA |
-
-## سلوك المترجم
-- تبديل الاتجاه يعيد الاتصال بجلسة جديدة (تعليمات الاتجاه مثبتة في كل جلسة).
-- `terminate` (أو زر `Back to Brain`) يخرج للعقل؛ لا تُغلق إلا بأمر قصير واضح.
-- أثناء الاستمرار يُخزّن الصوت محلياً في `app.js` ولا يُبث شيء حتى الرفع.
-- حد الضغطة/الاستمرار في `js/translator-orbs.js` (420ms) وسقف التسجيل 90 ثانية.
+# AI Workflow & Token-Saving Rules
+You MUST follow these rules on every task without being reminded:
+1. Context: Start every session by reading PROJECT_MAP.md ONLY. Do NOT scan the entire codebase. Only open specific files needed for the current task.
+2. Editing: Make minimal, surgical edits. Never rewrite full working files to change a few lines. Keep chat replies ultra-short (max 3 bullet points, no fluff).
+3. Sync: After every completed task, update PROJECT_MAP.md concisely (file index, status, next step). Keep PROJECT_MAP.md strictly under 60 lines.
+4. Git/Push: Before suggesting a commit, check for unused imports/temp files, ensure PROJECT_MAP.md is up to date, and give a single-line conventional commit message.
