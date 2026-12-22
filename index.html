@@ -14,20 +14,22 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./assets/icon.svg" />
   <link rel="apple-touch-icon" href="./assets/icon.svg" />
-  <script src="./js/fresh-boot.js?v=17"></script>
-  <link rel="stylesheet" href="./styles.css?v=17" />
-  <script src="./js/gemini-live.js?v=17" defer></script>
-  <script src="./js/usage-tracker.js?v=17" defer></script>
-  <script src="./js/brain.js?v=17" defer></script>
-  <script src="./js/audio-unlock.js?v=17" defer></script>
-  <script src="./js/session-guard.js?v=17" defer></script>
-  <script src="./js/translator-config.js?v=17" defer></script>
-  <script src="./js/translator-orbs.js?v=17" defer></script>
-  <script src="./js/audio-playback.js?v=17" defer></script>
-  <script src="./js/radial-waves.js?v=17" defer></script>
-  <script src="./js/ui-shell.js?v=17" defer></script>
-  <script src="./js/settings.js?v=17" defer></script>
-  <script src="./app.js?v=17" defer></script>
+  <script src="./js/fresh-boot.js?v=21"></script>
+  <link rel="stylesheet" href="./styles.css?v=21" />
+  <script src="./js/gemini-live.js?v=21" defer></script>
+  <script src="./js/usage-tracker.js?v=21" defer></script>
+  <script src="./js/brain.js?v=21" defer></script>
+  <script src="./js/audio-unlock.js?v=21" defer></script>
+  <script src="./js/session-guard.js?v=21" defer></script>
+  <script src="./js/translator-config.js?v=21" defer></script>
+  <script src="./js/translator-orbs.js?v=21" defer></script>
+  <script src="./js/audio-playback.js?v=21" defer></script>
+  <script src="./js/radial-waves.js?v=21" defer></script>
+  <script src="./js/ui-shell.js?v=21" defer></script>
+  <script src="./js/settings.js?v=21" defer></script>
+  <script src="./js/vad-controller.js?v=21" defer></script>
+  <script src="./js/session-orchestrator.js?v=21" defer></script>
+  <script src="./app.js?v=21" defer></script>
 </head>
 <body class="mode-brain">
   <!-- Ambient Background Layers -->
@@ -265,6 +267,7 @@
       </div>
       <div class="modal-footer">
         <button class="btn-primary" id="saveSettingsBtn" type="button">Save Settings</button>
+        <button class="btn-primary" id="forceResetBtn" type="button" style="margin-top:8px;background:linear-gradient(135deg,#dc2626,#991b1b);">Force Reset App</button>
       </div>
     </div>
   </div>

@@ -139,12 +139,21 @@
       requestAnimationFrame(render);
     }
 
+    // Barge-in: playback was flushed mid-sentence. Snap phase/bars back to the
+    // calm listening baseline so bars never linger in the AI-speaking shape.
+    function bargeIn() {
+      orbs.forEach((orb) => {
+        orb.phase = 0;
+        orb.bars.fill(0.08);
+      });
+    }
+
     function start() {
       resize();
       render();
     }
 
-    return { resize, start };
+    return { resize, start, bargeIn };
   }
 
   global.ADAMRadialWaves = { create };

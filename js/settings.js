@@ -84,6 +84,47 @@
     if (typeof onSaved === "function") onSaved();
   }
 
+  async function forceResetApp() {
+    const confirmed = global.confirm(
+      "Force reset ADAM?\n\nThis clears app caches, the service worker, usage/settings data and IndexedDB. Your API key is kept. The page will reload."
+    );
+    if (!confirmed) return;
+
+    try {
+      const kept = {};
+      const apiKey = localStorage.getItem(KEYS.API);
+      if (apiKey !== null) kept[KEYS.API] = apiKey;
+      localStorage.clear();
+      Object.keys(kept).forEach((key) => localStorage.setItem(key, kept[key]));
+      sessionStorage.clear();
+    } catch (_) {}
+
+    try {
+      if (global.caches && typeof global.caches.keys === "function") {
+        const keys = await global.caches.keys();
+        await Promise.all(keys.map((key) => global.caches.delete(key)));
+      }
+    } catch (_) {}
+
+    try {
+      if ("serviceWorker" in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map((reg) => reg.unregister()));
+      }
+    } catch (_) {}
+
+    try {
+      if (global.indexedDB && typeof global.indexedDB.databases === "function") {
+        const dbs = await global.indexedDB.databases();
+        dbs.forEach((db) => {
+          if (db && db.name) global.indexedDB.deleteDatabase(db.name);
+        });
+      }
+    } catch (_) {}
+
+    global.location.reload();
+  }
+
   function init(options = {}) {
     onSaved = options.onSaved || (() => {});
 
@@ -95,6 +136,9 @@
 
     const saveBtn = $("saveSettingsBtn");
     if (saveBtn) saveBtn.addEventListener("click", saveSettings);
+
+    const forceResetBtn = $("forceResetBtn");
+    if (forceResetBtn) forceResetBtn.addEventListener("click", forceResetApp);
 
     const pauseSlider = $("pauseSlider");
     const pauseValue = $("pauseValue");

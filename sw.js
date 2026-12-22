@@ -4,7 +4,7 @@
    to cached assets only when offline. Live WebSocket traffic is untouched.
    ========================================================================== */
 
-const CACHE_NAME = "adam-pwa-v17";
+const CACHE_NAME = "adam-pwa-v21";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -24,6 +24,8 @@ const APP_SHELL = [
   "./js/ui-shell.js",
   "./js/settings.js",
   "./js/usage-tracker.js",
+  "./js/vad-controller.js",
+  "./js/session-orchestrator.js",
 ];
 
 self.addEventListener("install", (event) => {

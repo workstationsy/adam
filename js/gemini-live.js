@@ -101,15 +101,16 @@
             inputAudioTranscription: {},
             outputAudioTranscription: {},
             realtimeInputConfig: {
-              // High-sensitivity VAD for responsive turn-taking, but NEVER let
-              // ambient noise or speaker echo interrupt an in-progress reply.
+              // High-sensitivity VAD for responsive turn-taking. Barge-in is
+              // enabled: when the user starts speaking over the AI, the server
+              // cancels the in-flight response and sends serverContent.interrupted.
               automaticActivityDetection: {
                 silenceDurationMs: this.silenceDurationMs,
                 prefixPaddingMs: 120,
                 startOfSpeechSensitivity: "START_SENSITIVITY_HIGH",
                 endOfSpeechSensitivity: "END_SENSITIVITY_HIGH",
               },
-              activityHandling: "NO_INTERRUPTION",
+              activityHandling: "START_OF_ACTIVITY_INTERRUPTS",
             },
           },
         };
@@ -327,6 +328,22 @@
       this._send({
         realtimeInput: {
           audioStreamEnd: true,
+        },
+      });
+      return true;
+    }
+
+    // Barge-in: tells the server to cancel the current model generation when
+    // the local VAD detects the user talking over the AI (the server VAD with
+    // START_OF_ACTIVITY_INTERRUPTS also fires on the streamed mic audio). No
+    // turns are appended and turnComplete:false prevents a new generation.
+    sendInterrupt() {
+      if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.isReady) {
+        return false;
+      }
+      this._send({
+        clientContent: {
+          turnComplete: false,
         },
       });
       return true;

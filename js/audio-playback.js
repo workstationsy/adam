@@ -2,6 +2,7 @@
    ADAM — PCM Playback Queue (js/audio-playback.js)
    Queues 24 kHz PCM16 Base64 chunks returned by Gemini Live and reports
    speaking start/stop/clear so the app can update UI and mute the mic.
+   clear()/bargeIn() flush the queue when the user interrupts the AI.
    ========================================================================== */
 
 (function (global) {
@@ -83,10 +84,20 @@
       if (context) nextPlaybackTime = context.currentTime;
     }
 
+    // Barge-in: the user started talking over the AI. Drop every queued
+    // 24 kHz chunk and cancel the chunk already playing, then report it via
+    // onClear so the UI leaves the speaking state immediately.
+    function bargeIn() {
+      const hadAudio = speaking || sources.length > 0;
+      if (hadAudio) clear();
+      return hadAudio;
+    }
+
     return {
       ensureContext,
       enqueue,
       clear,
+      bargeIn,
       isSpeaking: () => speaking,
       getContext: () => context,
     };
