@@ -69,6 +69,15 @@
       this.ws = ws;
 
       ws.addEventListener("open", () => {
+        // A newer socket may have replaced this one while it was connecting.
+        if (this.ws !== ws) {
+          try {
+            ws.close(1000, "Superseded session");
+          } catch (_) {
+            // ignore close races
+          }
+          return;
+        }
         console.info("[ADAM GeminiLive] WebSocket opened, sending setup for model:", normalizedModel);
         this.onOpen();
 

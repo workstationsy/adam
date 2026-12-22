@@ -34,8 +34,10 @@
   let activeDirection = "toRu"; // "toRu" (blue) | "toEn" (red)
   let translatorOrbs = null;
   let radial = null;
+  let pressCandidate = false;
+  let pressDir = null;
+  let pressChunks = [];
   let holdActive = false;
-  let holdChunks = [];
   let holdAwaitingReply = false;
   let holdReplyTimer = null;
   let holdSendTimer = null;
@@ -44,6 +46,8 @@
   let liveSessionDirection = null;
   let audioContext = null;
   let micStream = null;
+  let sourceNode = null;
+  let muteGain = null;
   let analyserNode = null;
   let scriptNode = null;
   let liveClient = null;
@@ -147,17 +151,12 @@
     }
   }
 
-  function needsDirectionRestart() {
-    return (
-      currentMode === "translator" &&
-      (isListening || sessionStarting) &&
-      liveSessionDirection !== activeDirection
-    );
-  }
-
   function restartSessionForDirection() {
     brain.suppressGreeting();
-    stopSession(true);
+    // Keep the mic capture pipeline alive across direction switches: only the
+    // Live WebSocket/session is replaced. This avoids re-acquiring the mic and
+    // recreating AudioContexts on every switch (which glitches mobile audio).
+    stopSession(true, { keepMic: true });
     startSession({ isAutoBoot: false });
   }
 
@@ -166,7 +165,7 @@
   // -------------------------------------------------------------------------
   function setMode(mode) {
     if (mode === currentMode) return;
-    if (holdActive) {
+    if (pressCandidate || holdActive) {
       resetHoldState();
       if (translatorOrbs) translatorOrbs.setPhase("idle");
     }
@@ -200,13 +199,139 @@
 
     if (isListening || sessionStarting) {
       brain.suppressGreeting();
-      stopSession(true);
+      stopSession(true, { keepMic: true });
       startSession({ isAutoBoot: false });
     }
   }
 
   if (backToBrainBtn) {
     backToBrainBtn.addEventListener("click", () => setMode("brain"));
+  }
+
+  // -------------------------------------------------------------------------
+  // Microphone Capture Pipeline (persists across direction switches)
+  // -------------------------------------------------------------------------
+  function hasMicPipeline() {
+    return !!(micStream && audioContext && audioContext.state !== "closed" && scriptNode);
+  }
+
+  function teardownMicPipeline() {
+    if (scriptNode) {
+      scriptNode.onaudioprocess = null;
+      try {
+        scriptNode.disconnect();
+      } catch (_) {}
+      scriptNode = null;
+    }
+    if (sourceNode) {
+      try {
+        sourceNode.disconnect();
+      } catch (_) {}
+      sourceNode = null;
+    }
+    if (muteGain) {
+      try {
+        muteGain.disconnect();
+      } catch (_) {}
+      muteGain = null;
+    }
+    if (micStream) {
+      micStream.getTracks().forEach((track) => {
+        try {
+          track.stop();
+        } catch (_) {}
+      });
+      micStream = null;
+    }
+    if (audioContext) {
+      try {
+        audioContext.close().catch(() => {});
+      } catch (_) {}
+      audioContext = null;
+    }
+    analyserNode = null;
+    freqData = null;
+  }
+
+  function handleAudioProcess(event) {
+    if (!isListening) return;
+    const input = event.inputBuffer.getChannelData(0);
+
+    // Press candidate or confirmed hold: buffer locally and never stream to the
+    // live session. Tap releases discard this buffer; hold releases replay it.
+    if (pressCandidate || holdActive) {
+      if (audioContext && window.adamAudioUtils) {
+        let pressSum = 0;
+        for (let i = 0; i < input.length; i++) pressSum += input[i] * input[i];
+        pressChunks.push({
+          b64: window.adamAudioUtils.float32ToPcm16Base64(input, audioContext.sampleRate),
+          rms: Math.sqrt(pressSum / input.length),
+        });
+      }
+      return;
+    }
+
+    if (assistantTurnActive || isAiSpeaking() || holdAwaitingReply || Date.now() < micResumeAt) {
+      return;
+    }
+
+    let sum = 0;
+    for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
+    const rms = Math.sqrt(sum / input.length);
+    const now = Date.now();
+
+    if (rms > cfg.SPEECH_RMS_THRESHOLD) {
+      if (!isUserSpeaking) {
+        isUserSpeaking = true;
+        currentInputBuffer = "";
+        currentOutputBuffer = "";
+        currentTurnSourceState = "unknown";
+        setStatus(
+          currentMode === "brain" ? brain.getStatus("hearing") : "HEARING YOU...",
+          "HEARING"
+        );
+      }
+      lastSpeechAt = now;
+    } else if (isUserSpeaking && now - lastSpeechAt > settingsStore.getSettings().pauseMs) {
+      isUserSpeaking = false;
+      speechEndedAt = now;
+      waitingFirstResponse = true;
+      setStatus(
+        currentMode === "brain" ? brain.getStatus("thinking") : "TRANSLATING...",
+        "PROCESSING"
+      );
+    }
+
+    if (liveClient && liveClient.isReady && window.adamAudioUtils) {
+      const base64Pcm = window.adamAudioUtils.float32ToPcm16Base64(
+        input,
+        audioContext.sampleRate
+      );
+      liveClient.sendAudioChunk(base64Pcm);
+    }
+  }
+
+  function createMicPipeline(stream) {
+    micStream = stream;
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    audioContext = new AudioCtx({ latencyHint: "interactive" });
+    audioUnlock.resumeAudioContexts();
+
+    sourceNode = audioContext.createMediaStreamSource(micStream);
+
+    analyserNode = audioContext.createAnalyser();
+    analyserNode.fftSize = 256;
+    analyserNode.smoothingTimeConstant = 0.72;
+    freqData = new Uint8Array(analyserNode.frequencyBinCount);
+    sourceNode.connect(analyserNode);
+
+    scriptNode = audioContext.createScriptProcessor(1024, 1, 1);
+    muteGain = audioContext.createGain();
+    muteGain.gain.value = 0;
+    scriptNode.onaudioprocess = handleAudioProcess;
+    sourceNode.connect(scriptNode);
+    scriptNode.connect(muteGain);
+    muteGain.connect(audioContext.destination);
   }
 
   // -------------------------------------------------------------------------
@@ -239,50 +364,45 @@
 
     playback.ensureContext();
 
-    let stream;
+    let acquiredStream = null;
     try {
-      if (!(sessionMode === "translator" && holdActive)) {
-        setStatus("LISTENING INITIALIZATION...", "MIC INIT");
+      if (!hasMicPipeline()) {
+        teardownMicPipeline();
+        if (!(sessionMode === "translator" && (pressCandidate || holdActive))) {
+          setStatus("LISTENING INITIALIZATION...", "MIC INIT");
+        }
+        try {
+          acquiredStream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+            },
+          });
+        } catch (_) {
+          if (generation !== sessionGeneration) return;
+          sessionStarting = false;
+          liveSessionDirection = null;
+          awaitingUserUnlock = true;
+          setStatus("TAP ANYWHERE TO WAKE ADAM", "STANDBY");
+          setBrainText("Tap the orb once to activate microphone & greet ADAM.");
+          if (!isAutoBoot) {
+            showToast("Microphone permission denied. Check browser settings.");
+          }
+          return;
+        }
+
+        if (generation !== sessionGeneration) {
+          acquiredStream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+
+        createMicPipeline(acquiredStream);
+        acquiredStream = null;
       }
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-      });
-    } catch (_) {
+
       if (generation !== sessionGeneration) return;
-      sessionStarting = false;
-      liveSessionDirection = null;
-      awaitingUserUnlock = true;
-      setStatus("TAP ANYWHERE TO WAKE ADAM", "STANDBY");
-      setBrainText("Tap the orb once to activate microphone & greet ADAM.");
-      if (!isAutoBoot) {
-        showToast("Microphone permission denied. Check browser settings.");
-      }
-      return;
-    }
-
-    if (generation !== sessionGeneration) {
-      stream.getTracks().forEach((track) => track.stop());
-      return;
-    }
-
-    micStream = stream;
-    awaitingUserUnlock = false;
-
-    try {
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      audioContext = new AudioCtx({ latencyHint: "interactive" });
-      audioUnlock.resumeAudioContexts();
-      const sourceNode = audioContext.createMediaStreamSource(micStream);
-
-      analyserNode = audioContext.createAnalyser();
-      analyserNode.fftSize = 256;
-      analyserNode.smoothingTimeConstant = 0.72;
-      freqData = new Uint8Array(analyserNode.frequencyBinCount);
-      sourceNode.connect(analyserNode);
+      awaitingUserUnlock = false;
 
       const isBrain = sessionMode === "brain";
       const systemInstruction = isBrain
@@ -518,71 +638,6 @@
         return;
       }
 
-      // Stream 16 kHz PCM chunks + local VAD
-      scriptNode = audioContext.createScriptProcessor(1024, 1, 1);
-      const muteGain = audioContext.createGain();
-      muteGain.gain.value = 0;
-
-      scriptNode.onaudioprocess = (event) => {
-        if (!isListening) return;
-        const input = event.inputBuffer.getChannelData(0);
-
-        if (holdActive) {
-          if (audioContext && window.adamAudioUtils) {
-            let holdSum = 0;
-            for (let i = 0; i < input.length; i++) holdSum += input[i] * input[i];
-            holdChunks.push({
-              b64: window.adamAudioUtils.float32ToPcm16Base64(input, audioContext.sampleRate),
-              rms: Math.sqrt(holdSum / input.length),
-            });
-          }
-          return;
-        }
-
-        if (assistantTurnActive || isAiSpeaking() || holdAwaitingReply || Date.now() < micResumeAt) {
-          return;
-        }
-
-        let sum = 0;
-        for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
-        const rms = Math.sqrt(sum / input.length);
-        const now = Date.now();
-
-        if (rms > cfg.SPEECH_RMS_THRESHOLD) {
-          if (!isUserSpeaking) {
-            isUserSpeaking = true;
-            currentInputBuffer = "";
-            currentOutputBuffer = "";
-            currentTurnSourceState = "unknown";
-            setStatus(
-              currentMode === "brain" ? brain.getStatus("hearing") : "HEARING YOU...",
-              "HEARING"
-            );
-          }
-          lastSpeechAt = now;
-        } else if (isUserSpeaking && now - lastSpeechAt > settings.pauseMs) {
-          isUserSpeaking = false;
-          speechEndedAt = now;
-          waitingFirstResponse = true;
-          setStatus(
-            currentMode === "brain" ? brain.getStatus("thinking") : "TRANSLATING...",
-            "PROCESSING"
-          );
-        }
-
-        if (liveClient && liveClient.isReady && window.adamAudioUtils) {
-          const base64Pcm = window.adamAudioUtils.float32ToPcm16Base64(
-            input,
-            audioContext.sampleRate
-          );
-          liveClient.sendAudioChunk(base64Pcm);
-        }
-      };
-
-      sourceNode.connect(scriptNode);
-      scriptNode.connect(muteGain);
-      muteGain.connect(audioContext.destination);
-
       isListening = true;
       document.body.classList.add("is-listening");
     } finally {
@@ -590,7 +645,8 @@
     }
   }
 
-  function stopSession(silent = false) {
+  function stopSession(silent = false, options = {}) {
+    const keepMic = options.keepMic === true;
     sessionGeneration += 1;
     sessionStarting = false;
     liveSessionDirection = null;
@@ -612,21 +668,7 @@
       liveClient.disconnect();
       liveClient = null;
     }
-    if (scriptNode) {
-      scriptNode.disconnect();
-      scriptNode.onaudioprocess = null;
-      scriptNode = null;
-    }
-    if (micStream) {
-      micStream.getTracks().forEach((track) => track.stop());
-      micStream = null;
-    }
-    if (audioContext) {
-      audioContext.close().catch(() => {});
-      audioContext = null;
-    }
-    analyserNode = null;
-    freqData = null;
+    if (!keepMic) teardownMicPipeline();
 
     if (!silent) {
       setStatus("PAUSED — TAP ORB TO RESUME", "STANDBY");
@@ -689,29 +731,57 @@
     }
   }
 
+  function resetPressCandidate() {
+    pressCandidate = false;
+    pressDir = null;
+    pressChunks = [];
+  }
+
   function resetHoldState() {
+    resetPressCandidate();
     holdActive = false;
-    holdChunks = [];
     holdAwaitingReply = false;
     clearHoldReplyTimer();
     clearHoldSendTimer();
   }
 
+  function hasApiKey() {
+    return !!settingsStore.getSettings().apiKey;
+  }
+
   function beginTranslatorPress(dir) {
     if (currentMode !== "translator") return;
-    setTranslatorDirection(dir);
-    resetHoldState();
+    resetPressCandidate();
+
+    const targetDir = dir === "toEn" ? "toEn" : "toRu";
+    // Paused: listening starts in this circle's direction so a hold can
+    // capture speech from its first moment. When already live, do NOT switch
+    // direction or touch the session yet — that happens atomically on release.
+    if (!isListening && !sessionStarting) {
+      setTranslatorDirection(targetDir);
+      if (hasApiKey()) startSession({ isAutoBoot: false });
+    }
+
+    pressCandidate = true;
+    pressDir = targetDir;
+    pressChunks = [];
+  }
+
+  function holdTranslatorPress(dir) {
+    if (currentMode !== "translator" || !pressCandidate || pressDir !== dir) return;
     holdActive = true;
-    holdChunks = [];
+    holdAwaitingReply = false;
+    clearHoldReplyTimer();
+    clearHoldSendTimer();
     currentInputBuffer = "";
     currentOutputBuffer = "";
     currentTurnSourceState = "unknown";
     isUserSpeaking = false;
+    waitingFirstResponse = false;
     assistantTurnActive = false;
     playback.clear();
-    if (!isListening && !sessionStarting) startSession({ isAutoBoot: false });
     setStatus(
-      activeDirection === "toEn"
+      dir === "toEn"
         ? "HOLD • SPEAK RUSSIAN → ENGLISH"
         : "HOLD • SPEAK ARABIC/ENGLISH → RUSSIAN",
       "RECORDING"
@@ -719,49 +789,85 @@
   }
 
   function finishTranslatorPress(dir, wasHold) {
-    const chunks = holdChunks;
+    if (currentMode !== "translator") {
+      resetHoldState();
+      return;
+    }
+    const targetDir = dir === "toEn" ? "toEn" : "toRu";
+    const chunks = pressChunks;
+    resetPressCandidate();
     holdActive = false;
-    holdChunks = [];
+
+    const dirChanged = targetDir !== activeDirection;
+    const sessionDirMismatch =
+      (isListening || sessionStarting) && liveSessionDirection !== targetDir;
+    const switching = dirChanged || sessionDirMismatch;
 
     if (!wasHold) {
-      setTranslatorDirection(dir);
-      const restart = needsDirectionRestart();
-      if (restart) {
-        restartSessionForDirection();
-        setStatus("CONNECTING...", "CONNECTING");
-      } else if (isListening) {
-        setStatus(getTranslatorListeningStatus(), "LIVE");
-        if (chunks.length >= 2) {
-          sendChunksWhenReady(
-            chunks.map((c) => c.b64),
-            false
-          );
+      // Tap: keep exactly one circle live. Never stream the tap buffer.
+      if (!switching && isListening) {
+        if (!isAiSpeaking()) {
+          setStatus(getTranslatorListeningStatus(), "LIVE");
+          if (translatorOrbs) translatorOrbs.setPhase("idle");
         }
-      } else if (!settingsStore.getSettings().apiKey) {
-        setStatus("TAP NAME TOP-LEFT FOR API KEY", "STANDBY");
-      } else {
-        setStatus("CONNECTING...", "CONNECTING");
+        return;
       }
+      if (!switching && sessionStarting) {
+        // Already connecting in this direction — leave it alone.
+        return;
+      }
+      setTranslatorDirection(targetDir);
+      if (!hasApiKey()) {
+        setStatus("TAP NAME TOP-LEFT FOR API KEY", "STANDBY");
+        return;
+      }
+      if (isListening || sessionStarting) {
+        restartSessionForDirection();
+      } else {
+        startSession({ isAutoBoot: false });
+      }
+      if (translatorOrbs) translatorOrbs.setPhase("idle");
+      setStatus("CONNECTING...", "CONNECTING");
       return;
     }
 
+    // Hold release → replay the buffered utterance once, in targetDir.
+    setTranslatorDirection(targetDir);
     const payload = cfg.buildHoldPayload(chunks);
-    const restart = needsDirectionRestart();
-    if (!payload.speechDetected && payload.audio.length < 30) {
-      if (restart) {
-        restartSessionForDirection();
-        setStatus("CONNECTING...", "CONNECTING");
-      } else {
-        setStatus(
-          isListening ? getTranslatorListeningStatus() : "STANDBY",
-          isListening ? "LIVE" : "STANDBY"
-        );
+
+    if (!payload.speechDetected) {
+      if (switching) {
+        if (isListening || sessionStarting) {
+          restartSessionForDirection();
+          setStatus("CONNECTING...", "CONNECTING");
+        } else if (hasApiKey()) {
+          startSession({ isAutoBoot: false });
+          setStatus("CONNECTING...", "CONNECTING");
+        }
+      } else if (isListening && !isAiSpeaking()) {
+        setStatus(getTranslatorListeningStatus(), "LIVE");
+      } else if (!isListening && !sessionStarting) {
+        setStatus("STANDBY", "STANDBY");
       }
       showToast("No speech detected — hold, speak, then release.");
       if (translatorOrbs) translatorOrbs.setPhase("idle");
       return;
     }
-    if (restart) restartSessionForDirection();
+
+    if (!isListening && !sessionStarting && !hasApiKey()) {
+      setStatus("TAP NAME TOP-LEFT FOR API KEY", "STANDBY");
+      if (translatorOrbs) translatorOrbs.setPhase("idle");
+      return;
+    }
+
+    if (switching || (!isListening && !sessionStarting)) {
+      if (isListening || sessionStarting) {
+        restartSessionForDirection();
+      } else {
+        startSession({ isAutoBoot: false });
+      }
+    }
+
     currentInputBuffer = "";
     currentOutputBuffer = "";
     currentTurnSourceState = "unknown";
@@ -769,24 +875,27 @@
     clearHoldReplyTimer();
     if (translatorOrbs) translatorOrbs.setPhase("translating");
     setStatus("TRANSLATING…", "PROCESSING");
-    sendChunksWhenReady(payload.audio, true);
+    sendChunksWhenReady(payload.audio, true, targetDir);
   }
 
   function cancelTranslatorPress() {
     resetHoldState();
-    if (needsDirectionRestart()) restartSessionForDirection();
     if (translatorOrbs) translatorOrbs.setPhase("idle");
-    if (currentMode === "translator" && isListening) {
-      setStatus(getTranslatorListeningStatus(), "LIVE");
+    if (currentMode === "translator") {
+      if (isListening && !isAiSpeaking()) {
+        setStatus(getTranslatorListeningStatus(), "LIVE");
+      } else if (sessionStarting) {
+        setStatus("CONNECTING...", "CONNECTING");
+      }
     }
   }
 
-  function sendChunksWhenReady(chunks, endTurn) {
-    const expectedDir = activeDirection;
+  function sendChunksWhenReady(chunks, endTurn, expectedDir = activeDirection) {
+    const targetDir = expectedDir === "toEn" ? "toEn" : "toRu";
     const trySend = () => {
       if (!liveClient || !liveClient.isReady) return false;
-      if (holdActive) return true;
-      if (currentMode !== "translator" || activeDirection !== expectedDir) return true;
+      if (pressCandidate || holdActive) return true; // new press: drop payload
+      if (currentMode !== "translator" || activeDirection !== targetDir) return true;
       for (const b64 of chunks) liveClient.sendAudioChunk(b64);
       if (endTurn) {
         holdAwaitingReply = true;
@@ -796,7 +905,12 @@
         const waitMs = Math.max(12000, Math.min(120000, chunks.length * 25));
         holdReplyTimer = setTimeout(() => {
           holdAwaitingReply = false;
-          if (translatorOrbs && currentMode === "translator" && !isAiSpeaking()) {
+          if (
+            translatorOrbs &&
+            currentMode === "translator" &&
+            activeDirection === targetDir &&
+            !isAiSpeaking()
+          ) {
             translatorOrbs.setPhase("idle");
           }
         }, waitMs);
@@ -815,7 +929,10 @@
           holdAwaitingReply = false;
           clearHoldReplyTimer();
           if (translatorOrbs) translatorOrbs.setPhase("idle");
-          setStatus(isListening ? getTranslatorListeningStatus() : "STANDBY", "STANDBY");
+          setStatus(
+            isListening ? getTranslatorListeningStatus() : "STANDBY",
+            isListening ? "LIVE" : "STANDBY"
+          );
         }
       }
     }, 150);
@@ -851,6 +968,7 @@
   if (translatorOrbs) {
     translatorOrbs.init({
       onPressStart: beginTranslatorPress,
+      onHoldStart: holdTranslatorPress,
       onRelease: finishTranslatorPress,
       onCancel: cancelTranslatorPress,
     });

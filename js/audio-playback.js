@@ -9,6 +9,7 @@
 
   function create(hooks = {}) {
     let context = null;
+    let outputGain = null;
     let nextPlaybackTime = 0;
     let sources = [];
     let speaking = false;
@@ -16,11 +17,17 @@
     function ensureContext() {
       if (!context) {
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        // Use the device's native output rate. The 24 kHz PCM buffers are
+        // resampled by the AudioBufferSourceNode; forcing a 24 kHz context on
+        // mobile can route audio through a quieter/compatibility output path.
         try {
-          context = new AudioCtx({ sampleRate: 24000, latencyHint: "interactive" });
-        } catch (_) {
           context = new AudioCtx({ latencyHint: "interactive" });
+        } catch (_) {
+          context = new AudioCtx();
         }
+        outputGain = context.createGain();
+        outputGain.gain.value = 1;
+        outputGain.connect(context.destination);
         nextPlaybackTime = context.currentTime;
       }
       if (context.state !== "running") {
@@ -40,7 +47,7 @@
 
       const source = ctx.createBufferSource();
       source.buffer = buffer;
-      source.connect(ctx.destination);
+      source.connect(outputGain || ctx.destination);
 
       const startAt = Math.max(ctx.currentTime + 0.015, nextPlaybackTime);
       source.start(startAt);

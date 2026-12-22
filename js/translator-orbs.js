@@ -7,13 +7,14 @@
                      translates the whole utterance once on release.
    This module only owns gestures + button visuals. Audio capture and Gemini
    streaming stay in app.js and are reached through the init() hooks:
-     onPressStart(dir) / onRelease(dir, wasHold) / onCancel(dir)
+     onPressStart(dir) / onHoldStart(dir) / onRelease(dir, wasHold) / onCancel(dir)
    ========================================================================== */
 
 (function (global) {
   "use strict";
 
-  const HOLD_THRESHOLD_MS = 280; // release before this = single click
+  // Long enough that a normal mobile tap is never mistaken for push-to-talk.
+  const HOLD_THRESHOLD_MS = 420; // release before this = single click
   const MAX_HOLD_MS = 90000; // auto-release safety cap for very long holds
 
   const state = {
@@ -83,7 +84,9 @@
     state.pressed = pressed;
     unit.classList.add("is-pressed");
 
-    // Tell the app right away: switch direction + start buffering locally.
+    // Tell the app to start buffering this press locally. Direction and the
+    // live session are NOT switched yet: a tap on the active circle must keep
+    // it running, and a hold only becomes push-to-talk after the threshold.
     callHook("onPressStart", dir);
 
     pressed.holdTimer = setTimeout(() => {
@@ -93,6 +96,7 @@
       unit.style.setProperty("--hold-left", "1");
       updateHoldBadge(pressed);
       badge.hidden = false;
+      callHook("onHoldStart", dir);
       pressed.tick = setInterval(() => {
         if (state.pressed !== pressed) return;
         if (Date.now() - pressed.startedAt >= MAX_HOLD_MS) {
@@ -121,7 +125,7 @@
     clearPressTimers(pressed);
     releasePointer(pressed);
     resetPressVisuals(pressed);
-    callHook("onCancel", pressed.dir);
+    callHook("onCancel", pressed.dir, pressed.isHold);
   }
 
   function bindUnit(entry) {
