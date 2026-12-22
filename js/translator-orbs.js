@@ -1,7 +1,7 @@
 /* ==========================================================================
    ADAM — Translator Orbs (translator-orbs.js)
    Turns the two Translator-mode circles into real buttons:
-   • BLUE (AR / EN → RU)  • RED (RU → EN)
+   • BLUE (EN → RU)  • RED (RU → EN)
    - Single click  → continuous live translation in that circle's direction.
    - Press & hold  → push-to-talk: app.js buffers the microphone locally and
                      translates the whole utterance once on release.

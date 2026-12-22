@@ -55,13 +55,13 @@
     let holdSendTimer = null;
     let sessionGeneration = 0;
     let sessionStarting = false;
-    let liveSessionMode = null;
     let liveSessionDirection = null;
-    let liveSessionSettingsKey = null;
     let liveClient = null;
     let currentInputBuffer = "";
     let currentOutputBuffer = "";
     let currentTurnSourceState = "unknown";
+    let currentTurnTargetState = "unknown";
+    let pendingAudioChunks = [];
     let assistantTurnActive = false;
 
     const setStatus = (pill, hud) => ui.setStatus(pill, hud);
@@ -77,6 +77,24 @@
     function recordHistory(data) {
       const log = global.ADAMHistoryLog;
       if (log && typeof log.record === "function") log.record(data);
+    }
+
+    // Translator output gate: audio is held until the output transcript
+    // proves it is in the expected target script (RU for blue, EN for red).
+    function resetTurnGuard() {
+      currentTurnTargetState = "unknown";
+      pendingAudioChunks = [];
+    }
+
+    function flushPendingAudioChunks() {
+      if (!pendingAudioChunks.length) return;
+      const chunks = pendingAudioChunks;
+      pendingAudioChunks = [];
+      holdAwaitingReply = false;
+      clearTimeout(holdReplyTimer);
+      assistantTurnActive = true;
+      vad.noteAssistantResponse();
+      for (const b64 of chunks) playback.enqueue(b64);
     }
 
     // -----------------------------------------------------------------------
@@ -124,6 +142,7 @@
       clearHoldReplyTimer();
       currentOutputBuffer = "";
       currentTurnSourceState = "unknown";
+      resetTurnGuard();
       playback.bargeIn();
       if (liveClient && liveClient.isReady) liveClient.sendInterrupt();
       document.body.classList.remove("is-speaking");
@@ -149,7 +168,7 @@
     function getTranslatorListeningStatus() {
       return activeDirection === "toEn"
         ? "LISTENING • RU → EN"
-        : "LISTENING • AR/EN → RU";
+        : "LISTENING • EN → RU";
     }
 
     function updateTranslatorDirectionUI({ resetText = false } = {}) {
@@ -183,98 +202,17 @@
         currentInputBuffer = "";
         currentOutputBuffer = "";
         currentTurnSourceState = "unknown";
+        resetTurnGuard();
       }
     }
 
     function restartSessionForDirection() {
-      // Fast reconnect fallback: keep the mic capture pipeline alive and only
-      // replace the Live WebSocket when context reuse is not possible.
+      // Always open a fresh Live WebSocket with the exact systemInstruction,
+      // tools and voice for the new mode/direction. The mic capture pipeline
+      // stays alive so switching remains fast.
       brain.suppressGreeting();
       stopSession(true, { keepMic: true });
       startSession({ isAutoBoot: false });
-    }
-
-    function getSessionSettingsKey() {
-      const settings = settingsStore.getSettings();
-      return `${settings.apiKey || ""}|${settings.model || ""}|${settings.pauseMs || ""}`;
-    }
-
-    function getUnifiedSessionTools() {
-      const seen = new Set();
-      const declarations = [];
-      const groups = [];
-      if (typeof brain.getTools === "function") groups.push(...brain.getTools());
-      if (cfg.TOOLS) groups.push(...cfg.TOOLS);
-      for (const group of groups) {
-        const list = group && Array.isArray(group.functionDeclarations)
-          ? group.functionDeclarations
-          : [];
-        for (const decl of list) {
-          if (!decl || !decl.name || seen.has(decl.name)) continue;
-          seen.add(decl.name);
-          declarations.push(decl);
-        }
-      }
-      return declarations.length ? [{ functionDeclarations: declarations }] : null;
-    }
-
-    function buildSessionContextUpdate() {
-      const isBrain = currentMode === "brain";
-      const label = isBrain
-        ? "ADAM BRAIN"
-        : `LIVE TRANSLATOR ${cfg.DIRECTIONS[activeDirection].name}`;
-      const instruction = isBrain
-        ? brain.getSystemInstruction()
-        : cfg.buildSystemInstruction(activeDirection);
-      return [
-        `[ADAM INTERNAL SESSION UPDATE — switch to ${label}]`,
-        "The active persona and instructions have changed. Discard all previous persona, direction, language-lock and response rules. For every future turn follow ONLY the updated instructions below. Do not reply or acknowledge this update; stay silent until the next user input.",
-        "",
-        instruction,
-      ].join("\n");
-    }
-
-    // Reuses the ready WebSocket and swaps persona/direction instructions via
-    // a lightweight silent context update. Returns false when the active
-    // session cannot be updated and a fast reconnect is required.
-    function tryUpdateLiveSessionContext() {
-      if (!isListening || sessionStarting || !liveClient) return false;
-      if (typeof liveClient.isConnected === "function" && !liveClient.isConnected()) {
-        return false;
-      }
-      if (typeof liveClient.updateContext !== "function") return false;
-      if (liveSessionSettingsKey !== getSessionSettingsKey()) return false;
-      if (!liveClient.updateContext(buildSessionContextUpdate())) return false;
-
-      liveSessionMode = currentMode;
-      liveSessionDirection = currentMode === "translator" ? activeDirection : null;
-      assistantTurnActive = false;
-      holdAwaitingReply = false;
-      clearHoldReplyTimer();
-      clearHoldSendTimer();
-      currentInputBuffer = "";
-      currentOutputBuffer = "";
-      currentTurnSourceState = "unknown";
-
-      if (isAiSpeaking()) liveClient.sendInterrupt();
-      playback.bargeIn();
-      vad.interruptTurn();
-      document.body.classList.remove("is-speaking");
-      if (translatorOrbs) {
-        if (currentMode === "translator") translatorOrbs.setDirection(activeDirection);
-        translatorOrbs.setPhase("idle");
-      }
-      setStatus(
-        currentMode === "brain" ? brain.getStatus("listening") : getTranslatorListeningStatus(),
-        "LIVE"
-      );
-      return true;
-    }
-
-    function syncLiveSessionContext() {
-      if (tryUpdateLiveSessionContext()) return true;
-      restartSessionForDirection();
-      return false;
     }
 
     // -----------------------------------------------------------------------
@@ -309,7 +247,7 @@
           translatorOrbs.setPhase("idle");
         }
         updateTranslatorDirectionUI({ resetText: true });
-        showToast("Live Translator — BLUE: AR/EN → RU • RED: RU → EN");
+        showToast("Live Translator — BLUE: EN → RU • RED: RU → EN");
       } else if (translatorOrbs) {
         translatorOrbs.setPhase("idle");
       }
@@ -317,7 +255,7 @@
       if (radial) radial.resize();
 
       if (isListening || sessionStarting) {
-        syncLiveSessionContext();
+        restartSessionForDirection();
       }
     }
 
@@ -347,7 +285,6 @@
       const generation = ++sessionGeneration;
       const sessionMode = currentMode;
       const sessionDir = sessionMode === "translator" ? activeDirection : null;
-      liveSessionMode = sessionMode;
       liveSessionDirection = sessionDir;
 
       playback.ensureContext();
@@ -383,7 +320,7 @@
         const systemInstruction = isBrain
           ? brain.getSystemInstruction()
           : cfg.buildSystemInstruction(sessionDir);
-        const tools = getUnifiedSessionTools();
+        const tools = isBrain ? brain.getTools() : cfg.TOOLS;
         let sessionError = null;
 
         if (!global.ADAMSessionGuard.isLiveClientAvailable()) {
@@ -414,6 +351,7 @@
           systemInstruction,
           tools,
           thinkingBudget: isBrain ? null : 0,
+          temperature: isBrain ? null : 0,
           onSetupComplete: () => {
             if (generation !== sessionGeneration) return;
             audioUnlock.resumeAudioContexts();
@@ -453,6 +391,8 @@
                 if (currentMode === "translator" && cfg.isTerminateCommand(currentInputBuffer)) {
                   currentInputBuffer = "";
                   currentOutputBuffer = "";
+                  currentTurnSourceState = "unknown";
+                  resetTurnGuard();
                   setMode("brain");
                 }
                 return;
@@ -475,14 +415,16 @@
             if (currentMode === "translator" && cfg.isTerminateCommand(combinedInput)) {
               currentInputBuffer = "";
               currentOutputBuffer = "";
+              currentTurnSourceState = "unknown";
+              resetTurnGuard();
               setMode("brain");
               return;
             }
 
             if (currentMode === "translator" && !cfg.isAllowedLanguageText(chunk)) {
               if (!currentInputBuffer.trim() && sourceText) {
-                sourceLangLabel.textContent = "AR / EN / RU ONLY";
-                sourceText.textContent = "(Listening for AR / EN / RU...)";
+                if (sourceLangLabel) sourceLangLabel.textContent = "EN / RU ONLY";
+                sourceText.textContent = "(Listening for English / Russian...)";
                 sourceText.setAttribute("dir", "ltr");
               }
               return;
@@ -499,25 +441,26 @@
             } else {
               const dir = cfg.DIRECTIONS[activeDirection];
               const srcState = cfg.classifySourceScript(clean, activeDirection);
+              const wasWrong = currentTurnSourceState === "wrong";
               currentTurnSourceState = srcState;
               if (srcState === "wrong") {
+                if (!wasWrong) {
+                  resetTurnGuard();
+                  playback.bargeIn();
+                  if (liveClient && liveClient.isReady) liveClient.sendInterrupt();
+                }
                 if (sourceText) {
                   sourceText.textContent =
                     activeDirection === "toEn"
                       ? "(Ignored — RED mode captures Russian only)"
-                      : "(Ignored — BLUE mode captures Arabic/English only)";
+                      : "(Ignored — BLUE mode captures English only)";
                   sourceText.setAttribute("dir", "ltr");
                 }
                 if (sourceLangTag) sourceLangTag.textContent = dir.sourceLabel;
                 if (sourceLangLabel) sourceLangLabel.textContent = `${dir.sourceLabel} · ONLY`;
                 return;
               }
-              const srcCode =
-                activeDirection === "toRu"
-                  ? /[\u0600-\u06FF]/.test(clean)
-                    ? "AR"
-                    : "EN"
-                  : "RU";
+              const srcCode = activeDirection === "toRu" ? "EN" : "RU";
               if (sourceText) {
                 sourceText.textContent = clean;
                 sourceText.setAttribute("dir", cfg.detectTextDir(clean));
@@ -531,7 +474,43 @@
           onOutputTranscript: (chunk) => {
             if (generation !== sessionGeneration) return;
             if (currentMode === "translator" && holdActive) return;
-            if (currentMode === "translator" && currentTurnSourceState === "wrong") return;
+
+            if (currentMode === "translator") {
+              if (currentTurnSourceState === "wrong" || currentTurnTargetState === "wrong") return;
+              currentOutputBuffer += chunk;
+              const clean = cfg.stripThinkingNoise(currentOutputBuffer);
+              if (!clean) return;
+
+              // Output gate: only target-script translations reach the UI/audio.
+              if (currentTurnTargetState === "unknown") {
+                if (!cfg.isExpectedTargetText(clean, activeDirection)) {
+                  if (!/[A-Za-z\u0400-\u04FF\u0600-\u06FF]/.test(clean)) return;
+                  currentTurnTargetState = "wrong";
+                  pendingAudioChunks = [];
+                  if (liveClient && liveClient.isReady) liveClient.sendInterrupt();
+                  playback.bargeIn();
+                  return;
+                }
+                currentTurnTargetState = "ok";
+                flushPendingAudioChunks();
+              }
+
+              holdAwaitingReply = false;
+              clearTimeout(holdReplyTimer);
+              assistantTurnActive = true;
+              vad.noteAssistantResponse();
+              const latencyMs = vad.consumeResponseLatency();
+              if (latencyMs !== null) ui.setLatency(`// ${latencyMs}ms`);
+              const tgtCode = cfg.DIRECTIONS[activeDirection].targetTag;
+              if (targetText) {
+                targetText.textContent = clean;
+                targetText.setAttribute("dir", cfg.detectTextDir(clean));
+              }
+              if (targetLangTag) targetLangTag.textContent = tgtCode;
+              if (targetLangLabel) targetLangLabel.textContent = `${tgtCode} · IDIOMATIC`;
+              return;
+            }
+
             holdAwaitingReply = false;
             clearTimeout(holdReplyTimer);
             assistantTurnActive = true;
@@ -541,23 +520,18 @@
             currentOutputBuffer += chunk;
             const clean = cfg.stripThinkingNoise(currentOutputBuffer);
             if (!clean) return;
-
-            if (currentMode === "brain") {
-              setBrainText(clean, cfg.detectTextDir(clean));
-            } else {
-              const tgtCode = cfg.DIRECTIONS[activeDirection].targetTag;
-              if (targetText) {
-                targetText.textContent = clean;
-                targetText.setAttribute("dir", cfg.detectTextDir(clean));
-              }
-              if (targetLangTag) targetLangTag.textContent = tgtCode;
-              if (targetLangLabel) targetLangLabel.textContent = `${tgtCode} · IDIOMATIC`;
-            }
+            setBrainText(clean, cfg.detectTextDir(clean));
           },
           onAudioChunk: (base64Pcm) => {
             if (generation !== sessionGeneration) return;
             if (currentMode === "translator" && holdActive) return;
-            if (currentMode === "translator" && currentTurnSourceState === "wrong") return;
+            if (currentMode === "translator") {
+              if (currentTurnSourceState === "wrong" || currentTurnTargetState === "wrong") return;
+              if (currentTurnTargetState === "unknown") {
+                pendingAudioChunks.push(base64Pcm);
+                return;
+              }
+            }
             holdAwaitingReply = false;
             clearTimeout(holdReplyTimer);
             assistantTurnActive = true;
@@ -573,6 +547,7 @@
             clearTimeout(holdReplyTimer);
             vad.interruptTurn();
             playback.clear();
+            resetTurnGuard();
           },
           onTurnComplete: () => {
             if (generation !== sessionGeneration) return;
@@ -581,7 +556,10 @@
             if (
               turnSource &&
               turnOutput &&
-              !(currentMode === "translator" && currentTurnSourceState === "wrong")
+              !(
+                currentMode === "translator" &&
+                (currentTurnSourceState === "wrong" || currentTurnTargetState === "wrong")
+              )
             ) {
               recordHistory({
                 kind: currentMode === "brain" ? "brain" : "translation",
@@ -597,6 +575,7 @@
             currentInputBuffer = "";
             currentOutputBuffer = "";
             currentTurnSourceState = "unknown";
+            resetTurnGuard();
             if (translatorOrbs && currentMode === "translator" && !holdActive && !isAiSpeaking()) {
               translatorOrbs.setPhase("idle");
             }
@@ -635,8 +614,6 @@
         }
 
         isListening = true;
-        liveSessionMode = sessionMode;
-        liveSessionSettingsKey = getSessionSettingsKey();
         document.body.classList.add("is-listening");
       } finally {
         if (generation === sessionGeneration) sessionStarting = false;
@@ -647,9 +624,7 @@
       const keepMic = options.keepMic === true;
       sessionGeneration += 1;
       sessionStarting = false;
-      liveSessionMode = null;
       liveSessionDirection = null;
-      liveSessionSettingsKey = null;
       global.ADAMUsage.recordSessionEnd();
       isListening = false;
       vad.resetForStop();
@@ -657,6 +632,7 @@
       currentInputBuffer = "";
       currentOutputBuffer = "";
       currentTurnSourceState = "unknown";
+      resetTurnGuard();
       resetHoldState();
       document.body.classList.remove("is-listening");
       playback.clear();
@@ -695,6 +671,7 @@
       currentInputBuffer = "";
       currentOutputBuffer = "";
       currentTurnSourceState = "unknown";
+      resetTurnGuard();
       setStatus(
         currentMode === "brain" ? brain.getStatus("hearing") : "HEARING YOU...",
         "HEARING"
@@ -768,6 +745,7 @@
       currentInputBuffer = "";
       currentOutputBuffer = "";
       currentTurnSourceState = "unknown";
+      resetTurnGuard();
       vad.resetForHold();
       assistantTurnActive = false;
       playback.clear();
@@ -813,14 +791,12 @@
           return;
         }
         if (isListening || sessionStarting) {
-          const reused = syncLiveSessionContext();
-          if (translatorOrbs) translatorOrbs.setPhase("idle");
-          if (!reused) setStatus("CONNECTING...", "CONNECTING");
+          restartSessionForDirection();
         } else {
           startSession({ isAutoBoot: false });
-          if (translatorOrbs) translatorOrbs.setPhase("idle");
-          setStatus("CONNECTING...", "CONNECTING");
         }
+        if (translatorOrbs) translatorOrbs.setPhase("idle");
+        setStatus("CONNECTING...", "CONNECTING");
         return;
       }
 
@@ -831,9 +807,8 @@
       if (!payload.speechDetected) {
         if (switching) {
           if (isListening || sessionStarting) {
-            if (!syncLiveSessionContext()) {
-              setStatus("CONNECTING...", "CONNECTING");
-            }
+            restartSessionForDirection();
+            setStatus("CONNECTING...", "CONNECTING");
           } else if (hasApiKey()) {
             startSession({ isAutoBoot: false });
             setStatus("CONNECTING...", "CONNECTING");
@@ -856,7 +831,7 @@
 
       if (switching || (!isListening && !sessionStarting)) {
         if (isListening || sessionStarting) {
-          syncLiveSessionContext();
+          restartSessionForDirection();
         } else {
           startSession({ isAutoBoot: false });
         }
@@ -865,6 +840,7 @@
       currentInputBuffer = "";
       currentOutputBuffer = "";
       currentTurnSourceState = "unknown";
+      resetTurnGuard();
       holdAwaitingReply = true;
       clearHoldReplyTimer();
       if (translatorOrbs) translatorOrbs.setPhase("translating");

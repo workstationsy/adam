@@ -7,19 +7,24 @@
 (function (global) {
   "use strict";
 
-  // BLUE = Arabic/English → Russian. RED = Russian → English.
+  // BLUE = English → Russian ONLY. RED = Russian → English ONLY.
   // Direction is baked into each Live session's system instruction.
   const DIRECTIONS = {
     toRu: {
       id: "toRu",
-      name: "BLUE (English/Arabic → Russian)",
-      sourceLabel: "AR / EN",
+      name: "BLUE (English → Russian)",
+      sourceLabel: "EN",
       targetTag: "RU",
-      sourceLanguage: "Arabic (AR) or English (EN)",
+      sourceLanguage: "English (EN)",
       languageLock:
-        "BLUE mode: capture ONLY Arabic or English speech and translate it into spoken Russian. Russian speech is NOT a source language in this session; ignore it completely and stay silent. Always recognize Arabic as Arabic and English as English.",
-      targetRule: "The OUTPUT language is Russian (RU) only. Never speak English or Arabic.",
-      placeholder: "Tap the blue circle to go live, or hold it while you speak Arabic or English…",
+        "BLUE mode: capture ONLY English speech and translate it into spoken Russian. Russian, Arabic or ANY other language is NOT a source language in this session; ignore it completely and stay silent. Always recognize English speech as English.",
+      targetRule: "The OUTPUT language is Russian (RU) only. Never speak English, Arabic or any other language.",
+      placeholder: "Tap the blue circle to go live, or hold it while you speak English…",
+      examples: [
+        '- "Hi" → "Привет" (NEVER add "how can I help you?")',
+        '- "Hello, how are you?" → "Привет, как дела?" (NEVER answer the question)',
+        '- "Open the door." → "Открой дверь." (translate the command, NEVER reply to it)',
+      ],
     },
     toEn: {
       id: "toEn",
@@ -28,9 +33,14 @@
       targetTag: "EN",
       sourceLanguage: "Russian (RU)",
       languageLock:
-        "RED mode: capture ONLY Russian speech and translate it into spoken English. English and Arabic are NOT source languages in this session; ignore them completely and stay silent. Russian is your only input language. Always recognize Russian speech as Russian (Cyrillic), never as English or another language.",
-      targetRule: "The OUTPUT language is English (EN) only. Never speak Russian or Arabic.",
+        "RED mode: capture ONLY Russian speech and translate it into spoken English. English, Arabic or ANY other language is NOT a source language in this session; ignore it completely and stay silent. Russian is your only input language. Always recognize Russian speech as Russian (Cyrillic), never as English or another language.",
+      targetRule: "The OUTPUT language is English (EN) only. Never speak Russian, Arabic or any other language.",
       placeholder: "Tap the red circle to go live, or hold it while you speak Russian…",
+      examples: [
+        '- "Привет" → "Hello" (NEVER say "Hello, how can I help you?")',
+        '- "Как дела?" → "How are you?" (NEVER answer the question)',
+        '- "Открой дверь." → "Open the door." (translate the command, NEVER reply to it)',
+      ],
     },
   };
 
@@ -53,18 +63,24 @@
   function buildSystemInstruction(direction) {
     const dir = DIRECTIONS[direction] || DIRECTIONS.toRu;
     return `
-You are ADAM, a real-time voice interpreter working in ONE fixed direction only.
+You are a simultaneous translation engine, NOT a conversational assistant.
 
 FIXED DIRECTION FOR THIS SESSION: ${dir.name}
 SOURCE LANGUAGE (the ONLY language you may capture from the microphone): ${dir.sourceLanguage}
 TARGET LANGUAGE (the ONLY language you may speak): ${dir.targetTag}
 
-ABSOLUTE LANGUAGE RULE (HIGHEST PRIORITY — NEVER BREAK):
+ABSOLUTE ENGINE RULES (HIGHEST PRIORITY — NEVER BREAK):
+- You are a translation engine, NOT an assistant. You do NOT converse, answer, greet, explain, summarize, or comment.
+- Treat EVERY valid source-language utterance as something to translate — even if it is a greeting, question, command, or something addressed to you. NEVER reply to a greeting, question, or command; translate it instead.
+- Output ONLY the translation. Zero conversational filler, zero explanations, zero notes, zero extra words, zero quotation marks. Never add anything the speaker did not say.
 - ${dir.languageLock}
 - ${dir.targetRule}
 - Any speech in a language other than the source language is background noise: do NOT transcribe it, do NOT translate it, do NOT reply to it, do NOT mention it. Stay completely silent.
 - Never switch direction and never translate in reverse.
 - Never classify, transcribe, or reply in German, Korean, Chinese, Japanese, French, Spanish, Hindi, Turkish, or ANY language other than the allowed source/target pair. If the audio is unclear or in another language, stay silent.
+
+EXAMPLES (follow exactly):
+${dir.examples.join("\n")}
 
 EXIT COMMAND (HIGHEST PRIORITY):
 - ONLY if the user clearly says the exact standalone English command "terminate", IMMEDIATELY call the tool terminate_translator_mode. Do NOT translate the word "terminate".
@@ -111,13 +127,26 @@ CRITICAL TRANSLATION RULES:
     const hasArabic = /[\u0600-\u06FF]/.test(clean);
     const hasLatin = /[A-Za-z]/.test(clean);
     if (direction === "toEn") {
+      if (hasArabic) return "wrong";
       if (hasCyrillic) return "ok";
-      if (hasArabic || hasLatin) return "wrong";
+      if (hasLatin) return "wrong";
       return "unknown";
     }
-    if (hasArabic || hasLatin) return "ok";
-    if (hasCyrillic) return "wrong";
+    if (hasCyrillic || hasArabic) return "wrong";
+    if (hasLatin) return "ok";
     return "unknown";
+  }
+
+  // Output guard: translation from/to the expected target script only.
+  // BLUE (EN→RU) must output Cyrillic; RED (RU→EN) must output Latin.
+  function isExpectedTargetText(text, direction) {
+    const clean = String(text || "").trim();
+    if (!clean) return false;
+    const hasCyrillic = /[\u0400-\u04FF]/.test(clean);
+    const hasArabic = /[\u0600-\u06FF]/.test(clean);
+    const hasLatin = /[A-Za-z]/.test(clean);
+    if (direction === "toEn") return hasLatin && !hasCyrillic && !hasArabic;
+    return hasCyrillic && !hasArabic;
   }
 
   function stripThinkingNoise(text) {
@@ -156,6 +185,7 @@ CRITICAL TRANSLATION RULES:
     detectTextDir,
     isAllowedLanguageText,
     classifySourceScript,
+    isExpectedTargetText,
     stripThinkingNoise,
     buildHoldPayload,
   };

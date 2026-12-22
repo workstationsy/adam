@@ -1,7 +1,7 @@
 {
   "name": "ADAM — Live Voice Translator",
   "short_name": "ADAM",
-  "description": "J.A.R.V.I.S.-style multi-agent hub with real-time idiomatic voice translation (AR/EN/DE → RU, RU → EN).",
+  "description": "J.A.R.V.I.S.-style multi-agent hub with real-time idiomatic voice translation (EN → RU, RU → EN).",
   "start_url": "./index.html",
   "display": "standalone",
   "orientation": "portrait-primary",

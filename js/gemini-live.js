@@ -19,6 +19,12 @@
       this.silenceDurationMs = Number(options.silenceDurationMs) || 550;
       this.voiceName = options.voiceName || "Aoede";
       this.thinkingBudget = Number.isFinite(Number(options.thinkingBudget)) ? Number(options.thinkingBudget) : null;
+      this.temperature =
+        options.temperature === null || options.temperature === undefined
+          ? null
+          : Number.isFinite(Number(options.temperature))
+            ? Number(options.temperature)
+            : null;
       this.supportsThinking = this._detectThinkingSupport();
 
       // Callbacks
@@ -131,6 +137,11 @@
           setupPayload.setup.generationConfig.thinkingConfig = {
             thinkingBudget: this.thinkingBudget,
           };
+        }
+
+        // Deterministic decoding (temperature 0) for translator sessions.
+        if (this.temperature !== null) {
+          setupPayload.setup.generationConfig.temperature = this.temperature;
         }
 
         this._send(setupPayload);
@@ -304,30 +315,6 @@
 
     isConnected() {
       return !!(this.ws && this.ws.readyState === WebSocket.OPEN && this.isReady);
-    }
-
-    // Appends a silent context turn without triggering a model response.
-    // Used to switch persona / direction instructions over the active
-    // WebSocket instead of tearing down and reconnecting the Live session.
-    sendContext(text) {
-      if (typeof text !== "string" || !text.trim()) {
-        return false;
-      }
-      if (!this.isConnected()) {
-        return false;
-      }
-      this._send({
-        clientContent: {
-          turns: [{ role: "user", parts: [{ text }] }],
-          turnComplete: false,
-        },
-      });
-      return true;
-    }
-
-    // Lightweight in-session instruction update (same transport as sendContext).
-    updateContext(text) {
-      return this.sendContext(text);
     }
 
     // Forces the server to finalize the current user turn right now.

@@ -197,7 +197,7 @@ body {
   text-align: center;
 }
 
-/* Orb Cluster (blue = AR/EN → RU, red = RU → EN) */
+/* Orb Cluster (blue = EN → RU, red = RU → EN) */
 .orb-cluster {
   display: flex;
   align-items: flex-start;

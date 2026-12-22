@@ -1,6 +1,6 @@
 /* ==========================================================================
    ADAM — History Log (js/history-log.js)
-   Stores capped recent AR/EN/RU translations and ADAM Brain transcripts in
+   Stores capped recent EN/RU translations and ADAM Brain transcripts in
    localStorage only (zero backend). Provides one-tap copy and Markdown export
    plus a compact panel inside the Settings modal (textContent rendering only).
    ========================================================================== */
@@ -98,7 +98,7 @@
     if (entry.kind === "brain") return "ADAM BRAIN";
     return entry.direction === "toEn"
       ? "TRANSLATOR • RED RU → EN"
-      : "TRANSLATOR • BLUE AR/EN → RU";
+      : "TRANSLATOR • BLUE EN → RU";
   }
 
   function entryPlainText(entry) {

@@ -4,8 +4,8 @@ Zero-build static Progressive Web App (PWA) for desktop and mobile.
 
 ## Current Active Languages
 - **Allowed speech in all modes:** Arabic (`AR`), English (`EN`), Russian (`RU`) only.
-- **Live Translator:** `AR / EN → RU` (blue circle) and `RU → EN` (red circle) — idiomatic, never literal.
-  - **Blue circle:** click once = continuous live translation Arabic/English → Russian; press & hold = speak, then release to translate everything you said.
+- **Live Translator:** strict `EN → RU` (blue circle) and `RU → EN` (red circle) — silent translation engine, never a conversational assistant.
+  - **Blue circle:** click once = continuous live translation English → Russian; press & hold = speak, then release to translate everything you said. Arabic is ignored.
   - **Red circle:** click once = continuous live translation Russian → English; press & hold = speak, then release to translate everything you said.
 - Other languages (German, Korean, etc.) are explicitly rejected.
 - **Fresh Boot:** each open clears caches, app state, and old service workers (API key is preserved).
@@ -26,7 +26,7 @@ Zero-build static Progressive Web App (PWA) for desktop and mobile.
 1. Open `index.html` in Chrome or Edge.
 2. Tap the **ADAM BRAIN** name (top-left) to open Settings.
 3. Paste your free API key from [Google AI Studio](https://aistudio.google.com/apikey) (stored locally in `localStorage` only) and click **Save Settings**.
-4. Tap the blue orb and speak in Arabic, English, or Russian. Say «الوضع الروسي» to open the Translator: blue circle translates Arabic/English → Russian, red circle translates Russian → English (click = live, hold = translate on release).
+4. Tap the blue orb and speak in Arabic, English, or Russian. Say «الوضع الروسي» to open the Translator: blue circle translates English → Russian only, red circle translates Russian → English only (click = live, hold = translate on release).
 
 ## Deploy Over HTTPS for Mobile Phone
 Mobile browsers require **HTTPS** for live microphone access and PWA installation.

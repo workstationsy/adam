@@ -28,7 +28,7 @@ You are ADAM, a brilliant, composed, quick-witted personal AI voice assistant mo
         {
           name: "activate_translator_mode",
           description:
-            "Open and activate the Live Translator agent (blue circle: AR/EN -> RU, red circle: RU -> EN) when the user says 'الوضع الروسي', 'Russian mode', or 'русский режим'.",
+            "Open and activate the Live Translator agent (blue circle: EN -> RU, red circle: RU -> EN) when the user says 'الوضع الروسي', 'Russian mode', or 'русский режим'.",
           parameters: { type: "OBJECT", properties: {} },
         },
       ],
