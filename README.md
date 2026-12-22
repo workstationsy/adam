@@ -13,17 +13,20 @@ Zero-build static Progressive Web App (PWA) for desktop and mobile.
 ## Files
 - `index.html` — Responsive Hub-and-Spoke (Desktop) & Translator (Mobile) UI
 - `styles.css` — Dark futuristic cyan/emerald holographic design
-- `app.js` — Audio capture, Smart Turn-Taking (VAD), 24 kHz PCM playback, waveform, UI state
-- `translator-orbs.js` — Translator-mode buttons (blue/red circles): single click = live, press & hold = push-to-talk
-- `gemini-live.js` — Gemini Live API WebSocket client (`BidiGenerateContent`)
-- `manifest.json` & `assets/icon.svg` — Installable PWA metadata & icon
+- `app.js` — Orchestrator: Live session lifecycle, VAD, mode switching, module wiring
+- `js/` — Feature modules (each isolated):
+  - `brain.js`, `gemini-live.js`, `translator-config.js`, `translator-orbs.js`
+  - `audio-playback.js`, `audio-unlock.js`, `radial-waves.js`, `ui-shell.js`
+  - `settings.js`, `session-guard.js`, `usage-tracker.js`, `fresh-boot.js`
 - `sw.js` — Service Worker for app-shell caching
+- `manifest.json` & `assets/icon.svg` — Installable PWA metadata & icon
+- `AGENTS.md` — Compact project map and rules for AI agents
 
 ## Quick Start (Desktop)
 1. Open `index.html` in Chrome or Edge.
-2. Click the **Settings (⚙️)** icon.
-3. Paste your free API key from [Google AI Studio](https://aistudio.google.com/apikey) (stored locally in `localStorage` only).
-4. Click the **Mic** button / orb and speak in Arabic, English, or Russian. Say «الوضع الروسي» to open the Translator: blue circle translates Arabic/English → Russian, red circle translates Russian → English (click = live, hold = translate on release).
+2. Tap the **ADAM BRAIN** name (top-left) to open Settings.
+3. Paste your free API key from [Google AI Studio](https://aistudio.google.com/apikey) (stored locally in `localStorage` only) and click **Save Settings**.
+4. Tap the blue orb and speak in Arabic, English, or Russian. Say «الوضع الروسي» to open the Translator: blue circle translates Arabic/English → Russian, red circle translates Russian → English (click = live, hold = translate on release).
 
 ## Deploy Over HTTPS for Mobile Phone
 Mobile browsers require **HTTPS** for live microphone access and PWA installation.

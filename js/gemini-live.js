@@ -133,9 +133,12 @@
             typeof event.data === "string"
               ? event.data
               : await event.data.text();
+          // The socket may have been replaced while decoding the frame.
+          if (this.ws !== ws) return;
           const msg = JSON.parse(text);
           this._handleServerMessage(msg);
         } catch (err) {
+          if (this.ws !== ws) return;
           this.onError(err);
         }
       });

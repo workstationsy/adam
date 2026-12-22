@@ -4,21 +4,26 @@
    to cached assets only when offline. Live WebSocket traffic is untouched.
    ========================================================================== */
 
-const CACHE_NAME = "adam-pwa-v14";
+const CACHE_NAME = "adam-pwa-v16";
 const APP_SHELL = [
   "./",
   "./index.html",
   "./styles.css",
-  "./fresh-boot.js",
-  "./brain.js",
-  "./audio-unlock.js",
-  "./session-guard.js",
-  "./translator-orbs.js",
-  "./app.js",
-  "./gemini-live.js",
-  "./usage-tracker.js",
   "./manifest.json",
   "./assets/icon.svg",
+  "./app.js",
+  "./js/fresh-boot.js",
+  "./js/brain.js",
+  "./js/gemini-live.js",
+  "./js/audio-unlock.js",
+  "./js/session-guard.js",
+  "./js/translator-config.js",
+  "./js/translator-orbs.js",
+  "./js/audio-playback.js",
+  "./js/radial-waves.js",
+  "./js/ui-shell.js",
+  "./js/settings.js",
+  "./js/usage-tracker.js",
 ];
 
 self.addEventListener("install", (event) => {
